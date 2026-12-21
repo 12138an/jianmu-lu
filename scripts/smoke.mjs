@@ -1,0 +1,1965 @@
+/**
+ * M0+ 浏览器验收：
+ *  1. 页面启动无报错
+ *  2. 点击 / 空格 能叩木并掉落；自动叩木能继续掉落
+ *  3. 强制道品掉落会打开「新录」演出
+ *  4. 建木根脉升阶会解锁下一品质并更新概率；九阶树纹理与树形切换
+ *  5. 三阶「回环」、六阶「凝髓」、九阶「天成」的实际结算
+ *  6. 刷新后进度保留（localStorage）
+ *  7. 输出截图到 docs/screenshots/
+ *
+ * 用法：先启动 http://127.0.0.1:4173 或 http://127.0.0.1:5173，然后
+ *   pnpm smoke
+ * 可用 GAME_URL 指定地址。
+ */
+import { chromium } from 'playwright-core';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const shots = join(root, 'docs', 'screenshots');
+mkdirSync(shots, { recursive: true });
+
+const gameUrl = process.env.GAME_URL ?? 'http://127.0.0.1:4173';
+const browserCandidates = [
+  process.env.CHROME_PATH,
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+].filter(Boolean);
+const executablePath = browserCandidates.find((candidate) => existsSync(candidate));
+if (!executablePath) throw new Error('没有找到 Chrome / Edge，可通过 CHROME_PATH 指定。');
+
+function check(condition, message) {
+  if (!condition) throw new Error(`验收失败：${message}`);
+}
+
+async function gameState(page) {
+  return page.evaluate(() => {
+    const api = window.__JIANMU;
+    if (!api) throw new Error('window.__JIANMU 不存在');
+    return {
+      state: api.controller.state,
+      localStorage: window.localStorage.getItem('jianmu-save-v6'),
+    };
+  });
+}
+
+function powerOf(state) {
+  return 12 + (REALM_POWER_BONUS[state.realmLevel ?? 0] ?? 0) + state.equipped.reduce(
+    (sum, item, index) => sum + (item ? Math.round(item.power * (1 + 0.05 * (state.tempers?.[index] ?? 0))) : 0),
+    0,
+  );
+}
+
+const RUNE_IDS = ['crit', 'essence', 'ring', 'auto'];
+const RUNE_NAMES = { crit: '灵心', essence: '凝髓', ring: '回响', auto: '通明' };
+const RUNE_REFINE_COSTS = [12, 20, 32, 50, 80, 130, 210, 340, 560];
+const RUNE_REFORGE_MULTIPLIER = 3;
+const SLOT_GLYPHS = ['兵', '冠', '袍', '履', '带', '腕', '佩', '环', '符', '偶', '灯', '卷'];
+const BATTLE_IDS = ['combo', 'crit', 'stun', 'dodge', 'lifesteal', 'counter'];
+const BATTLE_NAMES = { combo: '连击', crit: '暴击', stun: '击晕', dodge: '闪避', lifesteal: '吸血', counter: '反击' };
+const numberFormatter = new Intl.NumberFormat('zh-CN');
+const BASE_ATTRIBUTES = { attack: 16, hp: 150, defense: 5, agility: 8 };
+const REALM_POWER_BONUS = [0, 24, 64, 124, 214, 339, 504, 724, 1044];
+const REALM_ATTRIBUTE_BONUS = [
+  { attack: 0, hp: 0, defense: 0, agility: 0 },
+  { attack: 4, hp: 40, defense: 2, agility: 2 },
+  { attack: 10, hp: 100, defense: 5, agility: 5 },
+  { attack: 19, hp: 190, defense: 9, agility: 9 },
+  { attack: 31, hp: 320, defense: 15, agility: 14 },
+  { attack: 47, hp: 500, defense: 23, agility: 20 },
+  { attack: 67, hp: 740, defense: 33, agility: 28 },
+  { attack: 93, hp: 1060, defense: 46, agility: 38 },
+  { attack: 133, hp: 1560, defense: 64, agility: 53 },
+];
+
+/** 与 rules.characterAttributes 同口径：器阶每级 +5%，概率保留四位小数，最后逐项封顶。 */
+function expectedAttributes(state) {
+  const realmBonus = REALM_ATTRIBUTE_BONUS[state.realmLevel ?? 0] ?? REALM_ATTRIBUTE_BONUS[0];
+  const totals = {
+    attack: BASE_ATTRIBUTES.attack + realmBonus.attack,
+    hp: BASE_ATTRIBUTES.hp + realmBonus.hp,
+    defense: BASE_ATTRIBUTES.defense + realmBonus.defense,
+    agility: BASE_ATTRIBUTES.agility + realmBonus.agility,
+    combo: 0, crit: 0, stun: 0, dodge: 0, lifesteal: 0, counter: 0,
+  };
+  for (let i = 0; i < state.equipped.length; i += 1) {
+    const item = state.equipped[i];
+    if (!item) continue;
+    const mult = 1 + 0.05 * (state.tempers?.[i] ?? 0);
+    for (const key of ['attack', 'hp', 'defense', 'agility']) {
+      totals[key] += Math.round(item.stats[key] * mult);
+    }
+    for (const key of BATTLE_IDS) {
+      totals[key] += Math.round(item.stats[key] * mult * 10000) / 10000;
+    }
+  }
+  for (const key of BATTLE_IDS) {
+    totals[key] = Math.round(Math.min(key === 'combo' ? 0.75 : key === 'crit' ? 0.5 : 0.5, totals[key]) * 10000) / 10000;
+  }
+  return totals;
+}
+
+function formatRate(value) {
+  return `${(value * 100).toFixed(1).replace(/\.0+$/, '')}%`;
+}
+
+function expectedCritChance(state) {
+  let gearBonus = 0;
+  let critCount = 0;
+  for (const item of state.equipped) {
+    if (item && item.rune === 'crit') {
+      critCount += 1;
+      gearBonus += 0.01 * (item.qualityIndex + 1);
+    }
+  }
+  gearBonus += critCount >= 9 ? 0.03 : critCount >= 6 ? 0.02 : critCount >= 3 ? 0.01 : 0;
+  gearBonus = Math.min(0.36, gearBonus);
+  const rootBonus = state.rootLevel >= 9 ? 0.06 : 0;
+  const attributes = expectedAttributes(state);
+  return Math.min(1, 0.18 + rootBonus + gearBonus + attributes.crit);
+}
+
+async function waitForGame(page) {
+  await page.waitForFunction(
+    () => {
+      const api = window.__JIANMU;
+      return Boolean(api && api.game && api.game.isBooted && api.game.scene.isActive('ChopScene'));
+    },
+    undefined,
+    { timeout: 15000 },
+  );
+  await page.waitForTimeout(450);
+  // 首次打开会弹出「修行手札」；长流程验收先点「开始修行」收起，稍后专项重开手札检查。
+  const guideAutoOpened = await page.evaluate(() => {
+    const panel = document.getElementById('guide-panel');
+    const visible = Boolean(panel && !panel.hidden);
+    if (visible) document.getElementById('guide-cta')?.click();
+    return visible;
+  });
+  await page.waitForTimeout(60);
+  // 长流程自动验收默认沿用旧版系统：自动选择、四次固定掉宝、不消耗桃露。
+  // 新增的“随机掉率 / 桃露次数”专用用例会临时关闭这些测试辅助，按正式玩法验证。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU?.controller;
+    controller?.setAutoResolveDropChoice?.(true);
+    controller?.setLegacyDropTiming?.(true);
+    controller?.setUnlimitedChopCharges?.(true);
+  });
+  return guideAutoOpened;
+}
+
+const browser = await chromium.launch({
+  executablePath,
+  headless: true,
+  args: ['--hide-scrollbars', '--mute-audio'],
+});
+
+const errors = [];
+try {
+  const page = await browser.newPage({ viewport: { width: 900, height: 1600 } });
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(`console: ${message.text()}`);
+  });
+
+  await page.goto(gameUrl, { waitUntil: 'networkidle' });
+  const guideAutoOpened = await waitForGame(page);
+
+  // 固定随机种子：8 次手动叩击不会触发神/圣/道，避免验收中途被全屏演出打断。
+  await page.evaluate(() => {
+    let state = 19 >>> 0;
+    const rand = () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    window.__JIANMU.controller.setRandom(rand);
+  });
+
+  check((await page.locator('#power').textContent()) === '12', '初始道行应为 12');
+  check((await page.locator('.gear-cell').count()) === 12, '应有 12 个器位');
+  check((await page.locator('#drop-log .log-empty').count()) === 1, '初始掉落日志应为空');
+  check((await page.locator('#root-name').textContent())?.includes('枯根') === true, '初始建木根脉应为一阶枯根');
+  check((await page.locator('#root-cap').textContent())?.includes('凡品') === true, '一阶只应解锁凡品');
+  check(await page.locator('#root-upgrade-btn').isDisabled(), '灵髓不足时养根按钮应禁用');
+  check((await page.locator('#crit-stat').textContent()) === '18%', '初始暴击率应为 18%');
+  check((await gameState(page)).state.tempers?.every((level) => level === 0) === true, '初始十二器器阶应全为 0');
+  check((await page.locator('#root-skill').textContent())?.includes('三阶解锁「回环」') === true, '一阶应预告三阶年轮技「回环」');
+  const treeStagesReady = await page.evaluate(() =>
+    Array.from({ length: 9 }, (_, index) => window.__JIANMU.game.textures.exists(`tree-stage-${index + 1}`)),
+  );
+  check(treeStagesReady.every(Boolean), '九阶根脉的建木纹理应全部生成');
+  check(
+    (await page.evaluate(() => window.__JIANMU.game.scene.getScene('ChopScene').treeImage.texture.key)) === 'tree-stage-1',
+    '一阶枯根应显示第一棵树',
+  );
+  await page.screenshot({ path: join(shots, 'm0-01-initial.png') });
+
+  // —— 打磨：首次手札自动弹出并在验收助手中收起；状态提示随当前目标变化 ——
+  check(guideAutoOpened === true, '全新浏览器首次打开应自动弹出修行手札');
+  check(!(await page.locator('#guide-panel').isVisible()), '点手札「开始修行」后应关闭手札');
+  check(((await page.locator('#coach-tip').textContent()) ?? '').includes('点大斧砍树'), '空白新档的底部提示应先教玩家点大斧砍树');
+  await page.locator('#guide-btn').click();
+  await page.waitForSelector('#guide-panel:not([hidden])', { timeout: 1000 });
+  await page.waitForTimeout(260);
+  check((await page.locator('.guide-step').count()) === 4, '修行手札应包含四步修行路线');
+  check(((await page.locator('#guide-advice').textContent()) ?? '').includes('先点中间的大斧砍树'), '手札的当前建议应针对空白新档给出砍树提示');
+  await page.screenshot({ path: join(shots, 'm0-19-guide.png') });
+  const beforeGuideSpace = await gameState(page);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(80);
+  check((await gameState(page)).state.chops === beforeGuideSpace.state.chops, '手札打开时按空格不应触发砍树');
+  await page.locator('#guide-cta').click();
+  await page.waitForTimeout(80);
+  check(!(await page.locator('#guide-panel').isVisible()), '手札「开始修行」按钮应关闭面板');
+  check((await page.evaluate(() => localStorage.getItem('jianmu-guide-seen-v1'))) === '1', '收起手札后应记录已读，刷新不再打扰');
+
+  // 键盘安全：任何面板打开时空格都不应在背后扣桃露；焦点在按钮上时让空格只激活按钮。
+  await page.locator('#attr-btn').click();
+  await page.waitForSelector('#character-panel:not([hidden])', { timeout: 1000 });
+  const beforeAttrSpace = await gameState(page);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(90);
+  check((await gameState(page)).state.chops === beforeAttrSpace.state.chops, '详细属性面板打开时按空格不应在背后砍树');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(90);
+  check(!(await page.locator('#character-panel').isVisible()), 'Esc 应能关闭详细属性面板（键盘出口检查）');
+  // 减少动态效果偏好：大卡与遮罩直接显示，不再播入场/闪白动画。
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('#guide-btn').click();
+  await page.waitForTimeout(100);
+  check((await page.locator('.guide-panel').evaluate((el) => getComputedStyle(el).animationName)) === 'none', '减少动态效果偏好下遮罩/大卡应关闭动画');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(70);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  // 两次点击古树 + 六次空格，共 8 次；至少掉 2 件。
+  for (let i = 0; i < 2; i += 1) {
+    await page.mouse.click(450, 430);
+    await page.waitForTimeout(230);
+  }
+  for (let i = 0; i < 6; i += 1) {
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(230);
+  }
+  const afterManual = await gameState(page);
+  check(afterManual.state.drops >= 2, `8 次叩击至少应掉 2 件，实际 ${afterManual.state.drops}`);
+  check(powerOf(afterManual.state) > 12, '掉落后道行应上涨');
+  check(Number(await page.locator('#power').textContent()) > 12, '界面道行应同步上涨');
+  const equippedAfterManual = afterManual.state.equipped.filter(Boolean);
+  check(equippedAfterManual.length > 0 && equippedAfterManual.every((item) => RUNE_IDS.includes(item.rune)), '每件已装备遗物都应带合法器纹');
+  check(
+    equippedAfterManual.every((item) => item.stats && BATTLE_IDS.every((id) => typeof item.stats[id] === 'number')),
+    '每件已装备遗物都应带四维与战斗属性',
+  );
+  check(
+    equippedAfterManual.every((item) => item.stats.attack > 0 && item.stats.hp > 0 && item.stats.defense > 0 && item.stats.agility > 0),
+    '遗物的攻击、生命、防御、敏捷都应大于 0',
+  );
+  check(
+    equippedAfterManual.every((item) => BATTLE_IDS.filter((id) => item.stats[id] > 0).length === 2),
+    '每件遗物应随机带两项不同的战斗属性',
+  );
+  const manualAttributes = expectedAttributes(afterManual.state);
+  for (const key of ['attack', 'hp', 'defense', 'agility']) {
+    check(
+      (await page.locator(`#stat-${key}`).textContent()) === numberFormatter.format(manualAttributes[key]),
+      `顶部${key}属性应为已装备遗物的合计`,
+    );
+  }
+  for (const key of BATTLE_IDS.filter((id) => id !== 'crit')) {
+    check(
+      (await page.locator(`#stat-${key}`).textContent()) === formatRate(manualAttributes[key]),
+      `顶部${key}战斗属性应等于汇总值`,
+    );
+  }
+  check(
+    (await page.locator('#crit-stat').textContent()) === `${Math.round(expectedCritChance(afterManual.state) * 100)}%`,
+    '暴击属性应包含已装备器纹与装备暴击的加成',
+  );
+  await page.waitForTimeout(450);
+  await page.screenshot({ path: join(shots, 'm0-02-after-chops.png') });
+
+  // 自动叩木：约 0.6 秒一次，等 2.6 秒至少再掉一件。
+  const beforeAuto = await gameState(page);
+  await page.locator('#auto-btn').click();
+  await page.waitForTimeout(2600);
+  await page.locator('#auto-btn').click();
+  const afterAuto = await gameState(page);
+  check(afterAuto.state.drops > beforeAuto.state.drops, '自动叩木应继续掉落');
+  check(afterAuto.state.autoChop === false, '再次点击后自动叩木应关闭');
+
+  // 连点压力：30 次快速输入必须全部记入，不吞输入、不触发随机新录。
+  await page.evaluate(() => {
+    window.__JIANMU.controller.setRandom(() => 0.42);
+  });
+  const beforeStress = await gameState(page);
+  for (let i = 0; i < 30; i += 1) {
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(10);
+  }
+  const afterStress = await gameState(page);
+  const stressChops = afterStress.state.chops - beforeStress.state.chops;
+  check(stressChops === 30, `30 次快速输入应全部生效，实际 ${stressChops}`);
+  const logQualities = await page.locator('#drop-log .log-quality').allTextContents();
+  check(logQualities.length > 0 && logQualities.every((text) => text === '凡品'), '根脉一阶期间掉落应全部为凡品');
+
+  // 调试面板 -> 强制道品 -> 全屏「新录」
+  await page.locator('#debug-btn').click();
+  await page.locator('button[data-force="8"]').click();
+  await page.waitForSelector('#reveal:not([hidden])', { timeout: 2500 });
+  const revealQuality = (await page.locator('#reveal-quality').textContent()) ?? '';
+  check(revealQuality.includes('道'), '强制道品应显示道品新录');
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: join(shots, 'm0-03-reveal.png') });
+  await page.mouse.click(800, 500);
+  await page.waitForSelector('#reveal', { state: 'hidden', timeout: 2500 });
+
+  // 关闭调试面板，补给灵髓，验证根脉升阶解锁灵品并更新权重。
+  await page.locator('#debug-btn').click();
+  await page.evaluate(() => {
+    window.__JIANMU.controller.debugGrantEssence(10000);
+  });
+  await page.waitForSelector('#root-upgrade-btn:not([disabled])', { timeout: 2000 });
+  await page.locator('#root-upgrade-btn').click();
+  await page.waitForFunction(() => window.__JIANMU.controller.state.rootLevel === 2, undefined, { timeout: 2000 });
+  const afterUpgrade = await gameState(page);
+  check(afterUpgrade.state.rootLevel === 2, '养根后根脉应升到二阶');
+  check((await page.locator('#root-name').textContent())?.includes('萌蘖') === true, '二阶应显示萌蘖');
+  check((await page.locator('#root-cap').textContent())?.includes('凡～灵') === true, '二阶应可出凡到灵');
+  const rootTitle = (await page.locator('#root-block').getAttribute('title')) ?? '';
+  check(rootTitle.includes('凡85%') && rootTitle.includes('灵15%'), '二阶概率应更新为凡85% / 灵15%');
+  await page.waitForTimeout(1100);
+  check(
+    (await page.evaluate(() => window.__JIANMU.game.scene.getScene('ChopScene').treeImage.texture.key)) === 'tree-stage-2',
+    '升到二阶后应换成萌蘖的树',
+  );
+
+  // 二阶 + 固定随机 0.9：下一件必为灵品（权重 85/15）。
+  await page.evaluate(() => {
+    window.__JIANMU.controller.setRandom(() => 0.9);
+  });
+  const currentState = await gameState(page);
+  const pressesNeeded = 4 - currentState.state.ringProgress;
+  for (let i = 0; i < pressesNeeded; i += 1) {
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(40);
+  }
+  await page.waitForTimeout(300);
+  const latestQuality = (await page.locator('#drop-log .log-item .log-quality').first().textContent()) ?? '';
+  check(latestQuality === '灵品', `二阶固定随机应掉出灵品，实际 ${latestQuality}`);
+  await page.screenshot({ path: join(shots, 'm0-04-root-growth.png') });
+
+  // 刷新后应保留进度。
+  const beforeReload = await gameState(page);
+  check(Boolean(beforeReload.state), '刷新前应有状态');
+  await page.reload({ waitUntil: 'networkidle' });
+  await waitForGame(page);
+  const afterReload = await gameState(page);
+  check(powerOf(afterReload.state) === powerOf(beforeReload.state), '刷新后道行应保留');
+  check(afterReload.state.drops === beforeReload.state.drops, '刷新后掉落数应保留');
+  check(afterReload.state.rootLevel === 2, '刷新后建木根脉阶位应保留');
+  check(
+    (await page.evaluate(() => window.__JIANMU.game.scene.getScene('ChopScene').treeImage.texture.key)) === 'tree-stage-2',
+    '刷新后应恢复二阶树形',
+  );
+
+  // —— 年轮技与九阶树形 ——
+  const upgradeRoot = async (targetLevel) => {
+    await page.waitForSelector('#root-upgrade-btn:not([disabled])', { timeout: 2500 });
+    await page.locator('#root-upgrade-btn').click();
+    await page.waitForFunction((level) => window.__JIANMU.controller.state.rootLevel === level, targetLevel, { timeout: 2500 });
+    await page.waitForTimeout(1100);
+  };
+  const sceneTreeKey = () => page.evaluate(() => window.__JIANMU.game.scene.getScene('ChopScene').treeImage.texture.key);
+
+  await page.evaluate(() => window.__JIANMU.controller.debugGrantEssence(30000));
+  await upgradeRoot(3);
+  check((await page.locator('#root-skill').textContent())?.includes('1/3 · 回环') === true, '三阶应显示已悟「回环」');
+  check((await sceneTreeKey()) === 'tree-stage-3', '三阶应显示抽枝的树');
+
+  // 三阶「回环」：手动固定不暴击（18% > 0.3 为否），圆满掉落后仍应保留至少 1 点年轮。
+  await page.evaluate(() => window.__JIANMU.controller.setRandom(() => 0.3));
+  let ringSkillDrop = false;
+  let ringSkillState = await gameState(page);
+  const dropsBeforeRingSkill = ringSkillState.state.drops;
+  for (let i = 0; i < 6 && !ringSkillDrop; i += 1) {
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(30);
+    ringSkillState = await gameState(page);
+    ringSkillDrop = ringSkillState.state.drops > dropsBeforeRingSkill;
+  }
+  check(ringSkillDrop, '三阶应能正常叩出下一件遗物');
+  check(ringSkillState.state.ringProgress >= 1, '三阶「回环」掉落后应保留至少 1 点年轮');
+
+  await upgradeRoot(4);
+  await upgradeRoot(5);
+  await upgradeRoot(6);
+  check((await page.locator('#root-skill').textContent())?.includes('2/3 · 凝髓') === true, '六阶应显示已悟「凝髓」');
+  check((await sceneTreeKey()) === 'tree-stage-6', '六阶应显示擎天的树');
+  await page.screenshot({ path: join(shots, 'm0-05-root-six.png') });
+
+  // 六阶「凝髓」：固定 0.3（不暴击、六阶权重下掉凡品，不会触发新录）。
+  // 不管换装还是分解，圆满掉落时灵髓都必须额外 +2。
+  await page.evaluate(() => window.__JIANMU.controller.setRandom(() => 0.3));
+  const essenceBeforeSkillDrop = (await gameState(page)).state.essence;
+  const dropsBeforeEssenceSkill = (await gameState(page)).state.drops;
+  for (let i = 0; i < 7; i += 1) {
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(30);
+    if ((await gameState(page)).state.drops > dropsBeforeEssenceSkill) break;
+  }
+  const afterEssenceSkillDrop = await gameState(page);
+  check(afterEssenceSkillDrop.state.drops > dropsBeforeEssenceSkill, '六阶应能叩出下一次遗物');
+  check(afterEssenceSkillDrop.state.essence >= essenceBeforeSkillDrop + 2, '六阶「凝髓」每轮应至少额外 +2 灵髓');
+
+  await upgradeRoot(7);
+  await upgradeRoot(8);
+  await upgradeRoot(9);
+  check((await page.locator('#root-skill').textContent())?.includes('3/3 · 天成') === true, '九阶应显示已悟「天成」');
+  check((await sceneTreeKey()) === 'tree-stage-9', '九阶应显示合道的树');
+  check((await page.locator('#root-upgrade-btn').textContent())?.includes('已圆满') === true, '九阶应显示已圆满');
+  await page.screenshot({ path: join(shots, 'm0-06-root-nine.png') });
+
+  // 九阶「天成」：第一次掷骰 0.01 必暴击（基础 18% + 天成 6% + 器纹/装备只高不低），
+  // 第二次掷骰 0.99 保证不触发连击；暴击一次 +3 年轮，仍差 1 点到满环。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.state.ringProgress = 0;
+    controller.debugGrantEssence(1);
+    const rolls = [0.01, 0.99];
+    let rollIndex = 0;
+    controller.setRandom(() => rolls[Math.min(rollIndex++, rolls.length - 1)]);
+  });
+  const beforeTiancheng = await gameState(page);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(50);
+  const afterTiancheng = await gameState(page);
+  check(afterTiancheng.state.chops === beforeTiancheng.state.chops + 1, '天成测试的叩击应生效');
+  check(afterTiancheng.state.ringProgress === 3, `九阶暴击应触发 +3 年轮，实际 ${afterTiancheng.state.ringProgress}`);
+  check(afterTiancheng.state.drops === beforeTiancheng.state.drops, '3 点年轮尚不满环，不应掉落');
+
+  // 再刷新一次：九阶根脉、树形与年轮技都从存档恢复。
+  await page.reload({ waitUntil: 'networkidle' });
+  await waitForGame(page);
+  check((await gameState(page)).state.rootLevel === 9, '刷新后九阶根脉应保留');
+  check((await sceneTreeKey()) === 'tree-stage-9', '刷新后九阶合道树应保留');
+  check((await page.locator('#root-skill').textContent())?.includes('3/3 · 天成') === true, '刷新后年轮技应保留');
+
+  // —— 详细属性面板：顶部只留四维摘要；连击/暴击等六项战斗属性在「属性」面板里 ——
+  const beforePanel = await gameState(page);
+  const panelAttributes = expectedAttributes(beforePanel.state);
+  await page.locator('#attr-btn').click();
+  await page.waitForSelector('#character-panel:not([hidden])', { timeout: 1500 });
+  await page.waitForTimeout(320);
+  check((await page.locator('#sheet-power').textContent()) === numberFormatter.format(powerOf(beforePanel.state)), '详细属性面板应显示当前道行');
+  for (const key of ['attack', 'hp', 'defense', 'agility']) {
+    const expected = numberFormatter.format(panelAttributes[key]);
+    check((await page.locator(`#stat-${key}`).textContent()) === expected, `顶部四维摘要的${key}应等于汇总值`);
+    check((await page.locator(`#sheet-${key}`).textContent()) === expected, `详细属性面板的${key}应等于汇总值`);
+  }
+  for (const key of BATTLE_IDS.filter((id) => id !== 'crit')) {
+    check((await page.locator(`#stat-${key}`).textContent()) === formatRate(panelAttributes[key]), `详细属性面板的${key}应等于汇总值`);
+  }
+  check((await page.locator('#stat-combo').textContent()) === formatRate(panelAttributes.combo), '详细属性面板的连击应等于汇总值');
+  check(
+    (await page.locator('#crit-stat').textContent()) === `${Math.round(expectedCritChance(beforePanel.state) * 100)}%`,
+    '详细属性面板的暴击应等于统一口径的总暴击率',
+  );
+  const resonanceCounts = { crit: 0, essence: 0, ring: 0, auto: 0 };
+  for (const item of beforePanel.state.equipped) if (item) resonanceCounts[item.rune] += 1;
+  check((await page.locator('#resonance-grid .resonance-item').count()) === 4, '详细属性面板应显示四条器纹共鸣');
+  for (const [runeId, count] of Object.entries(resonanceCounts)) {
+    const item = page.locator(`#resonance-grid .resonance-item[data-rune="${runeId}"]`);
+    check((await item.locator('.resonance-count').textContent()) === `${count}/12`, `共鸣栏的${runeId}件数应等于已装备数量`);
+    const tier = count >= 9 ? 3 : count >= 6 ? 2 : count >= 3 ? 1 : 0;
+    check((await item.evaluate((el) => el.classList.contains('is-active'))) === (tier > 0), `共鸣栏应按${runeId}是否达 3 件显示激活`);
+  }
+  await page.screenshot({ path: join(shots, 'm0-09-character-panel.png') });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#character-panel', { state: 'hidden', timeout: 1000 });
+  await page.locator('#attr-cards').click();
+  await page.waitForSelector('#character-panel:not([hidden])', { timeout: 1500 });
+  await page.locator('#character-close').click();
+  await page.waitForSelector('#character-panel', { state: 'hidden', timeout: 1000 });
+  check((await page.locator('.quick-tile.is-locked').count()) === 0, '原来的图录占位应由可用的属性入口替代');
+
+  // —— 器纹 / 器匣 / 淬炼 ——
+  const beforeGear = await gameState(page);
+  let targetSlot = -1;
+  let bestPower = -1;
+  beforeGear.state.equipped.forEach((item, index) => {
+    if (item && item.power > bestPower) {
+      bestPower = item.power;
+      targetSlot = index;
+    }
+  });
+  check(targetSlot >= 0, '九阶存档里应有可查看的遗物');
+  const targetItem = beforeGear.state.equipped[targetSlot];
+  check(RUNE_IDS.includes(targetItem.rune), '每件遗物都应带合法器纹');
+  check(targetItem.stats && targetItem.stats.attack > 0 && targetItem.stats.hp > 0, '器匣中的遗物应带基础属性');
+  check(Math.round(targetItem.power * 1.05) > targetItem.power, '验收用遗物的基础道行应足以体现 +5% 器阶加成');
+  await page.evaluate(() => window.__JIANMU.controller.debugGrantEssence(500));
+  const beforeTemper = await gameState(page);
+  const powerBeforeTemper = powerOf(beforeTemper.state);
+  await page.locator('.gear-cell').nth(targetSlot).click();
+  await page.waitForSelector('#gear-detail:not([hidden])', { timeout: 1500 });
+  await page.waitForTimeout(320);
+  check((await page.locator('#detail-name').textContent()) === targetItem.name, '器匣应显示点击的遗物全名');
+  check(((await page.locator('#detail-rune-glyph').textContent()) ?? '').length > 0, '器匣应显示器纹字形');
+  check(((await page.locator('#detail-rune-desc').textContent()) ?? '').length > 0, '器匣应显示器纹说明');
+  const detailPowerBefore = Number(((await page.locator('#detail-power').textContent()) ?? '').replaceAll(',', ''));
+  check(detailPowerBefore === targetItem.power, '器阶为 0 时，器匣道行应等于遗物基础道行');
+  for (const key of ['attack', 'hp', 'defense', 'agility']) {
+    check(
+      (await page.locator(`#detail-${key}`).textContent()) === numberFormatter.format(targetItem.stats[key]),
+      `器匣应显示遗物的${key}基础属性`,
+    );
+  }
+  const detailBattleText = (await page.locator('#detail-battle').textContent()) ?? '';
+  for (const id of BATTLE_IDS.filter((key) => targetItem.stats[key] > 0)) {
+    check(
+      detailBattleText.includes(`${BATTLE_NAMES[id]} +${formatRate(targetItem.stats[id])}`),
+      `器匣应显示遗物的${BATTLE_NAMES[id]}战斗属性`,
+    );
+  }
+  await page.screenshot({ path: join(shots, 'm0-08-gear-detail.png') });
+  // 器纹洗炼：固定随机 0 应换成候选里的第一条——最重要的是不重复当前器纹。
+  await page.evaluate(() => window.__JIANMU.controller.setRandom(() => 0));
+  const beforeRune = await gameState(page);
+  const runeRefineCost = RUNE_REFINE_COSTS[targetItem.qualityIndex];
+  const expectedRune = RUNE_IDS.filter((id) => id !== targetItem.rune)[0];
+  check(runeRefineCost > 0, '器纹洗炼应有品质对应的灵髓花费');
+  await page.locator('#detail-rune-btn').click();
+  await page.waitForFunction(
+    ([slot, oldRune]) => window.__JIANMU.controller.state.equipped[slot]?.rune !== oldRune,
+    [targetSlot, targetItem.rune],
+    { timeout: 1500 },
+  );
+  await page.waitForTimeout(150);
+  const afterRune = await gameState(page);
+  const refinedRune = afterRune.state.equipped[targetSlot].rune;
+  check(refinedRune === expectedRune && refinedRune !== targetItem.rune, '洗炼应换到另一条器纹且不重复当前');
+  check(afterRune.state.essence === beforeRune.state.essence - runeRefineCost, '洗炼应扣除品质对应的灵髓');
+  check(afterRune.state.equipped[targetSlot].power === targetItem.power, '洗炼不改基础道行');
+  check(afterRune.state.tempers[targetSlot] === beforeRune.state.tempers[targetSlot], '洗炼不改器阶');
+  check((await page.locator('#detail-rune-name').textContent()) === RUNE_NAMES[refinedRune], '器匣应刷新洗炼后的器纹名');
+  check(((await page.locator('#detail-rune-desc').textContent()) ?? '').length > 0, '器匣应刷新洗炼后的器纹说明');
+  check(
+    (await page.locator('#crit-stat').textContent()) === `${Math.round(expectedCritChance(afterRune.state) * 100)}%`,
+    '洗炼后暴击显示应与新器纹一致',
+  );
+  // 定向重铸：点中意的器纹，花费三倍随机洗炼的灵髓，直接换成它。
+  const targetedRune = RUNE_IDS.find((id) => id !== refinedRune);
+  const reforgeCost = RUNE_REFINE_COSTS[targetItem.qualityIndex] * RUNE_REFORGE_MULTIPLIER;
+  check(targetedRune && reforgeCost === runeRefineCost * RUNE_REFORGE_MULTIPLIER, '定向重铸应有三倍花费的候选器纹');
+  check((await page.locator('#detail-reforge-cost').textContent()) === numberFormatter.format(reforgeCost), '器匣应显示定向重铸花费');
+  await page.locator(`#detail-reforge-options .reforge-chip[data-rune="${targetedRune}"]`).click();
+  await page.waitForFunction(
+    ([slot, target]) => window.__JIANMU.controller.state.equipped[slot]?.rune === target,
+    [targetSlot, targetedRune],
+    { timeout: 1500 },
+  );
+  await page.waitForTimeout(140);
+  const afterReforge = await gameState(page);
+  check(afterReforge.state.equipped[targetSlot].rune === targetedRune, '定向重铸应直接得到选中的器纹');
+  check(afterReforge.state.essence === afterRune.state.essence - reforgeCost, '定向重铸应扣除三倍随机洗炼的灵髓');
+  check(powerOf(afterReforge.state) === powerOf(afterRune.state) && afterReforge.state.tempers[targetSlot] === afterRune.state.tempers[targetSlot], '定向重铸不应改道行或器阶');
+  check((await page.locator('#detail-rune-name').textContent()) === RUNE_NAMES[targetedRune], '器匣应刷新定向重铸后的器纹名');
+  check((await page.locator(`#detail-reforge-options .reforge-chip[data-rune="${targetedRune}"]`).count()) === 0, '定向重铸选项不应再提供当前器纹');
+  check((await page.locator(`#detail-reforge-options .reforge-chip[data-rune="${refinedRune}"]`).count()) === 1, '定向重铸选项应包含刚换下来的旧器纹');
+  check(
+    (await page.locator('#crit-stat').textContent()) === `${Math.round(expectedCritChance(afterReforge.state) * 100)}%`,
+    '定向重铸后暴击显示应与新器纹一致',
+  );
+  await page.locator('#detail-temper-btn').click();
+  await page.waitForFunction((slot) => window.__JIANMU.controller.state.tempers?.[slot] === 1, targetSlot, { timeout: 2000 });
+  await page.waitForTimeout(150);
+  const afterTemper = await gameState(page);
+  const expectedPowerGain = Math.round(targetItem.power * 1.05) - targetItem.power;
+  check(afterTemper.state.essence === afterReforge.state.essence - 4, '首次淬炼应消耗 4 灵髓');
+  check(powerOf(afterTemper.state) === powerBeforeTemper + expectedPowerGain, '淬炼后道行应按 +5% 增加');
+  check((await page.locator('#detail-temper-level').textContent()) === '+1', '器匣器阶应刷成 +1');
+  check((await page.locator('.gear-cell').nth(targetSlot).locator('.gear-temper').textContent()) === '+1', '器格角标应显示 +1');
+  check(
+    (await page.locator('#detail-attack').textContent()) === numberFormatter.format(Math.round(targetItem.stats.attack * 1.05)),
+    '器匣攻击应随器阶 +5% 刷新',
+  );
+  check(
+    (await page.locator('#stat-attack').textContent()) === numberFormatter.format(expectedAttributes(afterTemper.state).attack),
+    '顶部攻击合计应随淬炼刷新',
+  );
+  // 护纹：锁定后自动换装不替换；同时收起洗炼/重铸入口，避免误改。解锁可再锁。
+  const beforeLock = await gameState(page);
+  await page.locator('#detail-lock-btn').click();
+  await page.waitForFunction((slot) => window.__JIANMU.controller.state.equipped[slot]?.locked === true, targetSlot, { timeout: 1500 });
+  await page.waitForTimeout(120);
+  const afterLock = await gameState(page);
+  check(afterLock.state.equipped[targetSlot].locked === true, '护纹后遗物应被标记为锁定');
+  check(afterLock.state.essence === beforeLock.state.essence && powerOf(afterLock.state) === powerOf(beforeLock.state), '护纹开关不应消耗灵髓或改道行');
+  check((await page.locator('#detail-lock-btn').textContent()) === '已护纹', '护纹按钮应显示已护纹');
+  check((await page.locator('#detail-lock-btn').getAttribute('aria-pressed')) === 'true', '护纹按钮应更新 aria-pressed');
+  check(await page.locator('#detail-rune-btn').isDisabled(), '已护纹时随机洗炼按钮应禁用');
+  check((await page.locator('#detail-reforge-options .reforge-chip:enabled').count()) === 0, '已护纹时定向重铸选项应禁用');
+  check((await page.locator('.gear-cell').nth(targetSlot).locator('.gear-lock').textContent()) === '护', '护纹器格应显示护字标记');
+  await page.locator('#detail-lock-btn').click();
+  await page.waitForFunction((slot) => window.__JIANMU.controller.state.equipped[slot]?.locked === false, targetSlot, { timeout: 1500 });
+  await page.waitForTimeout(100);
+  check((await page.locator('#detail-lock-btn').textContent()) === '护纹', '解锁后护纹按钮应显示护纹');
+  check(await page.locator('#detail-rune-btn').isEnabled(), '解锁后随机洗炼按钮应恢复可用');
+  check((await page.locator('#detail-reforge-options .reforge-chip:enabled').count()) === 3, '解锁后定向重铸三条选项应恢复可用');
+  await page.locator('#detail-lock-btn').click();
+  await page.waitForFunction((slot) => window.__JIANMU.controller.state.equipped[slot]?.locked === true, targetSlot, { timeout: 1500 });
+  await page.waitForTimeout(100);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#gear-detail', { state: 'hidden', timeout: 1000 });
+
+  // 刷新后器阶、道行、属性与 v6 存档都保留。
+  const beforeGearReload = await gameState(page);
+  await page.reload({ waitUntil: 'networkidle' });
+  await waitForGame(page);
+  const afterGearReload = await gameState(page);
+  check(afterGearReload.state.tempers?.[targetSlot] === 1, '刷新后器阶应保留');
+  check(afterGearReload.state.equipped[targetSlot]?.rune === targetedRune, '刷新后重铸后的器纹应保留');
+  check(afterGearReload.state.equipped[targetSlot]?.locked === true, '刷新后护纹锁定应保留');
+  check(afterGearReload.state.essence === beforeGearReload.state.essence, '刷新后洗炼花费后的灵髓应保留');
+  check(powerOf(afterGearReload.state) === powerOf(beforeGearReload.state), '刷新后道行（含器阶加成）应保留');
+  check(afterGearReload.state.rootLevel === 9, '淬炼刷新后根脉仍为九阶');
+  check(afterGearReload.localStorage !== null, '存档应写入 jianmu-save-v6');
+  check(
+    (await page.locator('#stat-attack').textContent()) === numberFormatter.format(expectedAttributes(afterGearReload.state).attack),
+    '刷新后顶部攻击仍等于含器阶的有效合计',
+  );
+
+  // 护纹真正挡住自动换装：用固定随机在同一槽位丢一件更强道品，应散为灵髓并弹出新录，但不能换走锁定件。
+  const beforeLockedDrop = await gameState(page);
+  const lockedItemBeforeDrop = beforeLockedDrop.state.equipped[targetSlot];
+  const lockedSlotRoll = (targetSlot + 0.5) / 12;
+  await page.evaluate((slotRoll) => {
+    const controller = window.__JIANMU.controller;
+    const rolls = [slotRoll, 0.95, 0.95];
+    let index = 0;
+    controller.setRandom(() => rolls[Math.min(index++, rolls.length - 1)]);
+    controller.forceDrop(8);
+  }, lockedSlotRoll);
+  await page.waitForSelector('#reveal:not([hidden])', { timeout: 2500 });
+  const afterLockedDrop = await gameState(page);
+  check(afterLockedDrop.state.equipped[targetSlot]?.id === lockedItemBeforeDrop.id, '护纹锁定期间更高道行的道品不应替换该遗物');
+  check(afterLockedDrop.state.equipped[targetSlot]?.locked === true, '挡下道品后锁定标记应保留');
+  check(afterLockedDrop.state.essence > beforeLockedDrop.state.essence, '被护纹挡下的道品应分解为灵髓');
+  await page.waitForTimeout(250);
+  await page.mouse.click(800, 500);
+  await page.waitForSelector('#reveal', { state: 'hidden', timeout: 2500 });
+
+  // 连击：第一次掷骰 0.99（不暴击），第二次极小（必连击）→ 基础 +1 与连击 +1 共 2 点年轮，不满环。
+  const comboChance = expectedAttributes(afterGearReload.state).combo;
+  check(comboChance > 0, '九阶验收存档应带有连击战斗属性');
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.state.ringProgress = 0;
+    controller.debugGrantEssence(1);
+    const rolls = [0.99, 0.000001];
+    let rollIndex = 0;
+    controller.setRandom(() => rolls[Math.min(rollIndex++, rolls.length - 1)]);
+  });
+  const beforeCombo = await gameState(page);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(80);
+  const afterCombo = await gameState(page);
+  check(afterCombo.state.chops === beforeCombo.state.chops + 1, '连击验收的叩击应生效');
+  check(
+    afterCombo.state.ringProgress === 2 && afterCombo.state.drops === beforeCombo.state.drops,
+    `触发连击应额外 +1 年轮（期望 2，实际 ${afterCombo.state.ringProgress}）`,
+  );
+
+  // —— 祟试：第一层可被当前练度一击拿下；首胜发灵髓、推进层数，再进第二层并跳过演出 ——
+  await page.evaluate(() => window.__JIANMU.controller.setRandom(() => 0.5));
+  const beforeTrial = await gameState(page);
+  check(beforeTrial.state.towerCleared === 0, '祟试应从第一层开始');
+  await page.locator('#trial-btn').click();
+  await page.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+  check((await page.locator('#trial-player-name').textContent()) === '灵猿小妖', '祟试应显示灵猿小妖');
+  check((await page.locator('#trial-player-glyph').textContent()) === '灵', '祟试应显示玩家字形');
+  check((await page.locator('#trial-player-hp-max').textContent()) !== '0', '祟试应显示玩家气血');
+  const firstTrialAttack = Number(((await page.locator('#trial-player-atk').textContent()) ?? '0').replace(/,/g, ''));
+  check((await page.locator('#trial-floor-label').textContent())?.includes('第 1 层 / 共 10 层') === true, '祟试第一层标题应为第 1 层 / 共 10 层');
+  check((await page.locator('#trial-enemy-name').textContent()) === '窃叶魇', '第一层敌人应为窃叶魇');
+  const duringTrial = await gameState(page);
+  check(duringTrial.state.towerCleared === 1, '第一层首胜后 towerCleared 应变为 1');
+  check(duringTrial.state.essence === beforeTrial.state.essence + 30, '第一层首胜应发 30 灵髓');
+  await page.waitForSelector('#trial-result:not([hidden])', { timeout: 4000 });
+  check((await page.locator('#trial-result-seal').textContent()) === '胜', '第一层应胜利');
+  check((await page.locator('#trial-result-reward').textContent())?.includes('灵髓 +30') === true, '胜利结果应显示首胜灵髓 +30');
+  check(await page.locator('#trial-next').isVisible(), '首胜后应出现「下一层」');
+  await page.waitForTimeout(320);
+  await page.screenshot({ path: join(shots, 'm0-10-trial.png') });
+
+  await page.locator('#trial-next').click();
+  await page.waitForSelector('#trial-boon-overlay:not([hidden])', { timeout: 1200 });
+  check((await page.locator('#trial-boon-options .trial-boon-option').count()) === 3, '层间择签应呈现三张吉签');
+  await page.waitForTimeout(180);
+  await page.screenshot({ path: join(shots, 'm0-15-trial-boons.png') });
+  await page.locator('#trial-boon-options [data-boon="edge"]').click();
+  await page.waitForFunction(
+    () => document.querySelector('#trial-floor-label')?.textContent?.includes('第 2 层 / 共 10 层') === true,
+    undefined,
+    { timeout: 1500 },
+  );
+  check(((await page.locator('#trial-boons').innerText()) ?? '').includes('破锋签'), '第二层应显示已选的破锋签');
+  const boostedTrialAttack = Number(((await page.locator('#trial-player-atk').textContent()) ?? '0').replace(/,/g, ''));
+  check(boostedTrialAttack > firstTrialAttack, '破锋签应使本次祟试的玩家攻击高于第一层');
+  check((await page.locator('#trial-enemy-name').textContent()) === '衔环鸦', '第二层敌人应为衔环鸦');
+  await page.locator('#trial-skip').click();
+  await page.waitForSelector('#trial-result:not([hidden])', { timeout: 1500 });
+  const afterTrial = await gameState(page);
+  check(afterTrial.state.towerCleared === 2, '第二层首胜后 towerCleared 应为 2');
+  check(afterTrial.state.essence === beforeTrial.state.essence + 30 + 60, '第二层首胜应再发 60 灵髓');
+  check((await page.locator('#trial-result-reward').textContent())?.includes('灵髓 +60') === true, '第二层结果应显示首胜灵髓 +60');
+  // 第三层故意不跳过：苔衣魈会还手，演出要能连续播完多次攻击、扣血与日志。
+  await page.locator('#trial-next').click();
+  await page.waitForSelector('#trial-boon-overlay:not([hidden])', { timeout: 1200 });
+  await page.locator('#trial-boon-options [data-boon="guard"]').click();
+  await page.waitForFunction(
+    () => document.querySelector('#trial-floor-label')?.textContent?.includes('第 3 层 / 共 10 层') === true,
+    undefined,
+    { timeout: 1500 },
+  );
+  await page.waitForSelector('#trial-result:not([hidden])', { timeout: 4500 });
+  const playedTrial = await gameState(page);
+  check(playedTrial.state.towerCleared === 3, '完整播放第三层后 towerCleared 应为 3');
+  check(playedTrial.state.essence === beforeTrial.state.essence + 30 + 60 + 110, '第三层首胜应再发 110 灵髓');
+  check((await page.locator('#trial-result-reward').textContent())?.includes('灵髓 +110') === true, '第三层结果应显示首胜灵髓 +110');
+  const playedLogLines = await page.locator('#trial-log .trial-log-line').allTextContents();
+  check(playedLogLines.length >= 1 && playedLogLines.length <= 3 && playedLogLines.some((line) => line.includes('苔衣魈')), '连续演出应在日志里留下战报（最多三行，带吉签后回合数可变）');
+  check(((await page.locator('#trial-boons').innerText()) ?? '').includes('镇岳签'), '第三层应继续显示叠加的吉签');
+  await page.screenshot({ path: join(shots, 'm0-10-trial.png') });
+  await page.locator('#trial-done').click();
+  await page.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
+  check((await page.locator('#trial-tile-state').textContent()) === '第4层', '关闭祟试后快捷格应显示下一层');
+  await page.reload({ waitUntil: 'networkidle' });
+  await waitForGame(page);
+  const afterTrialReload = await gameState(page);
+  check(afterTrialReload.state.towerCleared === 3, '刷新后祟试层数应保留');
+  check((await page.locator('#trial-tile-state').textContent()) === '第4层', '刷新后祟试快捷格应恢复第4层');
+
+  // —— 寻道式掉落选择：砍出装备后停在对比面板，玩家决定“分解”还是“替换” ——
+  const choiceSlot = afterTrialReload.state.equipped.findIndex((item) => !item)
+    >= 0
+    ? afterTrialReload.state.equipped.findIndex((item) => !item)
+    : afterTrialReload.state.equipped.findIndex((item, index) => item && index !== targetSlot && !item.locked);
+  check(choiceSlot >= 0, '掉落选择验收应有一个可用器位');
+  const choiceSlotRoll = (choiceSlot + 0.5) / 12;
+  await page.evaluate(({ slotRoll }) => {
+    const controller = window.__JIANMU.controller;
+    controller.setAutoResolveDropChoice(false);
+    controller.state.autoChop = false;
+    controller.state.ringProgress = 3;
+    const rolls = [0.5, 0.5, 0.5, slotRoll];
+    let index = 0;
+    controller.setRandom(() => rolls[Math.min(index++, rolls.length - 1)] ?? 0.5);
+  }, { slotRoll: choiceSlotRoll });
+  const beforeChoice = await gameState(page);
+  await page.locator('#chop-btn').click();
+  await page.waitForSelector('#drop-choice:not([hidden])', { timeout: 2000 });
+  await page.waitForTimeout(320);
+  const atChoice = await gameState(page);
+  check(atChoice.state.chops === beforeChoice.state.chops + 1, '砍出待选遗物应计一次叩击');
+  check(atChoice.state.drops === beforeChoice.state.drops, '待选择的掉落不应提前计入已得');
+  check(atChoice.state.equipped[choiceSlot]?.id === beforeChoice.state.equipped[choiceSlot]?.id, '待选择时不应提前换装');
+  check(atChoice.state.ringProgress === 1, '三阶回环下本次圆满应保留 1 点年轮');
+  const pendingChoiceName = (await page.locator('#drop-choice-name').textContent()) ?? '';
+  check(pendingChoiceName.length > 0 && (await page.locator('#drop-choice-glyph').textContent()) === SLOT_GLYPHS[choiceSlot], '对比面板应显示候选遗物名称与器位字形');
+  check((await page.locator('#drop-choice-stats .choice-stat').count()) === 4, '对比面板应显示攻击/生命/防御/敏捷四维');
+  check((await page.locator('#drop-choice-equip').isVisible()) && (await page.locator('#drop-choice-dismantle').isVisible()), '对比面板应有替换与分解两个按钮');
+  check(((await page.locator('#drop-choice-delta').textContent()) ?? '').includes('道行'), '对比面板应显示道行变化');
+  check(((await page.locator('#drop-choice-rune').textContent()) ?? '').includes('器纹'), '对比面板应显示候选器纹');
+  await page.screenshot({ path: join(shots, 'm0-11-drop-choice.png') });
+  const chopsAtChoice = (await gameState(page)).state.chops;
+  await page.evaluate(() => window.__JIANMU.controller.chop('manual'));
+  check((await gameState(page)).state.chops === chopsAtChoice, '待选择期间继续砍树应被拦下');
+  const dismantleLabel = (await page.locator('#drop-choice-essence').textContent()) ?? '';
+  const dismantleAmount = Number(dismantleLabel.replace(/[^0-9]/g, ''));
+  check(dismantleAmount > 0, '分解按钮应显示可得灵髓');
+  await page.locator('#drop-choice-dismantle').click();
+  await page.waitForSelector('#drop-choice', { state: 'hidden', timeout: 1500 });
+  await page.waitForTimeout(200);
+  const afterDismantle = await gameState(page);
+  check(afterDismantle.state.equipped[choiceSlot]?.id === atChoice.state.equipped[choiceSlot]?.id, '选择分解后不应改换器位');
+  check(afterDismantle.state.drops === atChoice.state.drops + 1 && afterDismantle.state.essence === atChoice.state.essence + dismantleAmount, '选择分解应增加已得并只增加对应灵髓');
+  check(((await page.locator('#drop-log .log-item').first().textContent()) ?? '').includes(pendingChoiceName), '分解后最近所得应记录刚选择的遗物');
+
+  // 第二次：选“替换”，应实际换上候选并刷新道行。
+  await page.evaluate(({ slotRoll }) => {
+    const controller = window.__JIANMU.controller;
+    controller.state.ringProgress = 3;
+    const rolls = [0.5, 0.5, 0.5, slotRoll, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+    let index = 0;
+    controller.setRandom(() => rolls[Math.min(index++, rolls.length - 1)] ?? 0.5);
+  }, { slotRoll: choiceSlotRoll });
+  const beforeEquipChoice = await gameState(page);
+  await page.locator('#chop-btn').click();
+  await page.waitForSelector('#drop-choice:not([hidden])', { timeout: 2000 });
+  await page.waitForTimeout(220);
+  check(await page.locator('#drop-choice-equip').isEnabled(), '未护纹的空器位应可替换');
+  const equipChoiceName = (await page.locator('#drop-choice-name').textContent()) ?? '';
+  const deltaAtEquip = (await page.locator('#drop-choice-delta').textContent()) ?? '';
+  const expectedEquipDelta = Number(deltaAtEquip.replace(/[^0-9-]/g, ''));
+  await page.locator('#drop-choice-equip').click();
+  await page.waitForSelector('#drop-choice', { state: 'hidden', timeout: 1500 });
+  await page.waitForTimeout(220);
+  const afterEquipChoice = await gameState(page);
+  check(afterEquipChoice.state.equipped[choiceSlot]?.name === equipChoiceName, '选择替换后候选遗物应进入对应器位');
+  check(afterEquipChoice.state.drops === beforeEquipChoice.state.drops + 1, '替换也应增加一次已得');
+  check(powerOf(afterEquipChoice.state) === powerOf(beforeEquipChoice.state) + expectedEquipDelta, '替换后的道行应按面板显示的增量变化');
+  check(((await page.locator('#drop-log .log-item').first().textContent()) ?? '').includes(equipChoiceName), '替换后最近所得应记录新遗物');
+  check((await page.locator('.gear-cell').nth(choiceSlot).getAttribute('class'))?.includes('filled') === true, '替换后对应器格应亮起');
+  await page.evaluate(() => window.__JIANMU.controller.setAutoResolveDropChoice(true));
+
+  // —— 正式玩法：年轮只提高掉宝概率，满 4 点也并非必掉 ——
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.setAutoResolveDropChoice(true);
+    controller.setLegacyDropTiming(false);
+    controller.setUnlimitedChopCharges(false);
+    controller.state.autoChop = false;
+    controller.state.ringProgress = 0;
+    controller.setRandom(() => 0.99);
+    controller.debugSetChopCharges(8);
+  });
+  await page.waitForTimeout(140);
+  const beforeRandomMode = await gameState(page);
+  check(beforeRandomMode.state.chopCharges === 8 && beforeRandomMode.state.ringProgress === 0, '随机掉率用例应从 8 次桃露、0 年轮开始');
+  check((await page.locator('#ring-chance').textContent()) === '掉率 14%', '0 年轮时下一刀保底掉率应显示 14%');
+  check(((await page.locator('#ring-row').getAttribute('title')) ?? '').includes('并非必掉'), '年轮悬停提示应说明 4 点并非必掉');
+  for (let i = 0; i < 4; i += 1) {
+    await page.locator('#chop-btn').click();
+    await page.waitForTimeout(75);
+  }
+  await page.waitForTimeout(120);
+  const afterRandomMisses = await gameState(page);
+  check(afterRandomMisses.state.drops === beforeRandomMode.state.drops, '年轮已到 4 点但随机值 0.99 未命中掉率，不应掉落');
+  check(afterRandomMisses.state.ringProgress === 4, `连续随机未掉时年轮应累积到 4 点，实际 ${afterRandomMisses.state.ringProgress}`);
+  check(afterRandomMisses.state.chops === beforeRandomMode.state.chops + 4, '四次随机未掉落也应计四次砍树');
+  check(afterRandomMisses.state.chopCharges === 4, '每次砍树应消耗 1 次桃露（8→4）');
+  check((await page.locator('#ring-chance').textContent()) === '掉率 36%', '4 点年轮时下一刀掉率应显示 36%');
+  check((await page.locator('#ring-pips i.active').count()) === 4, '年轮四格应全部点亮');
+  check((await page.locator('#chop-charges').textContent()) === '4', '桃露库存应同步到顶部胶囊');
+  check((await page.locator('#chop-btn .chop-hint').textContent()) === '余 4 次', '大斧下方应显示剩余砍树次数');
+
+  // 同样的 4 点年轮，换一个随机值 0.35 命中 36% 掉率才真正掉落；并非固定四刀。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const firstRolls = [0.99, 0.99, 0.35, 0.01];
+    let index = 0;
+    controller.setRandom(() => firstRolls[index++] ?? 0.99);
+  });
+  await page.locator('#chop-btn').click();
+  await page.waitForTimeout(260);
+  const afterRandomHit = await gameState(page);
+  check(afterRandomHit.state.drops === afterRandomMisses.state.drops + 1, '4 点年轮、随机值 0.35 命中 36% 掉率，应掉 1 件');
+  check(afterRandomHit.state.chopCharges === 3 && afterRandomHit.state.chops === afterRandomMisses.state.chops + 1, '掉宝这一刀仍应扣 1 次桃露');
+  const expectedRingAfterRandomDrop = afterRandomHit.state.rootLevel >= 3 ? 1 : 0;
+  check(afterRandomHit.state.ringProgress === expectedRingAfterRandomDrop, `随机掉落后年轮应归零（三阶回环保留 1 点），实际 ${afterRandomHit.state.ringProgress}`);
+  check((await page.locator('#chop-charges').textContent()) === '3', '掉落后面板桃露应为 3');
+
+  // —— 桃露耗尽：不再能砍；自动恢复、晨露、灵髓兑换都能补充 ——
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.state.ringProgress = 0;
+    controller.setRandom(() => 0.99);
+    controller.debugSetChopCharges(2);
+  });
+  await page.waitForTimeout(100);
+  const beforeLastCharges = await gameState(page);
+  await page.locator('#chop-btn').click();
+  await page.waitForTimeout(70);
+  await page.locator('#chop-btn').click();
+  await page.waitForTimeout(180);
+  const afterLastCharges = await gameState(page);
+  check(afterLastCharges.state.chopCharges === 0 && afterLastCharges.state.chops === beforeLastCharges.state.chops + 2, '两次桃露应各支持一次砍树');
+  check((await page.locator('#chop-charges').textContent()) === '0', '桃露耗尽时顶部胶囊应显示 0');
+  check(((await page.locator('#charges-btn').getAttribute('class')) ?? '').includes('is-empty'), '桃露耗尽时顶部桃露胶囊应进入空态');
+  check(((await page.locator('#chop-btn').getAttribute('class')) ?? '').includes('is-empty'), '桃露耗尽时大斧按钮应进入空态');
+  check((await page.locator('#chop-btn .chop-hint').textContent()) === '桃露不足', '桃露耗尽时大斧下方应提示桃露不足');
+  await page.locator('#chop-btn').click();
+  await page.waitForTimeout(160);
+  const afterBlockedChop = await gameState(page);
+  check(afterBlockedChop.state.chops === afterLastCharges.state.chops && afterBlockedChop.state.chopCharges === 0, '桃露为 0 时继续点击不应增加砍树次数或消耗');
+  check((await page.locator('#hud-toast').isVisible()) && (((await page.locator('#hud-toast').textContent()) ?? '').includes('桃露不足')), '桃露不足时应弹出获取途径提示');
+
+  // 自然回气：把记账时间拨回 181 秒，等待一次每秒结算的 tick；应恢复 1 次。
+  const regenBaseNow = Date.now();
+  await page.evaluate((now) => {
+    const controller = window.__JIANMU.controller;
+    controller.state.chopChargeAt = now - 181000;
+    controller.saveNow();
+  }, regenBaseNow);
+  await page.waitForTimeout(1400);
+  const afterRegenTick = await gameState(page);
+  check(afterRegenTick.state.chopCharges >= 1, `桃露应在 3 分钟后自然回气，实际 ${afterRegenTick.state.chopCharges}`);
+  check((await page.locator('#chop-charges').textContent()) === String(afterRegenTick.state.chopCharges), '自然回气后顶部桃露数应同步');
+  check(!((await page.locator('#chop-btn').getAttribute('class')) ?? '').includes('is-empty'), '自然回气后大斧按钮应解除空态');
+
+  // 晨露、打坐凝露与面板倒计时。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.state.ringProgress = 0;
+    controller.debugSetChopCharges(5);
+    controller.debugGrantEssence(100);
+  });
+  await page.locator('#charges-btn').click();
+  await page.waitForTimeout(260);
+  check(await page.locator('#charge-panel').isVisible(), '点击顶部桃露胶囊应打开桃露面板');
+  check((await page.locator('#charge-panel-count').textContent()) === '5', '桃露面板应显示当前 5 次');
+  check(/下一滴桃露 \d{2}:\d{2} 后/.test((await page.locator('#charge-panel-timer').textContent()) ?? ''), '桃露面板应显示下一滴的回气倒计时');
+  check((await page.locator('#daily-dew-btn').textContent()) === '领取 +10', '未领今日晨露时应显示领取 +10');
+  await page.screenshot({ path: join(shots, 'm0-12-charge-panel.png') });
+  const beforeDew = await gameState(page);
+  await page.locator('#daily-dew-btn').click();
+  await page.waitForTimeout(220);
+  const afterDew = await gameState(page);
+  check(afterDew.state.chopCharges === 15 && afterDew.state.essence === beforeDew.state.essence, '每日晨露应 +10 次且不扣灵髓');
+  check(/^\d{4}-\d{2}-\d{2}$/.test(afterDew.state.dailyDewDate), '领取晨露后应记录当天本地日期');
+  check((await page.locator('#daily-dew-btn').isDisabled()) && (await page.locator('#daily-dew-btn').textContent()) === '今日已领', '当天已领后晨露按钮应禁用');
+  check(((await page.locator('#hud-toast').textContent()) ?? '').includes('晨露'), '领取晨露应有奖励提示');
+  check((await page.locator('#charge-panel-count').textContent()) === '15', '领取晨露后桃露面板应即时刷新为 15');
+  const beforeChargeExchange = await gameState(page);
+  check(await page.locator('#buy-charge-btn').isEnabled(), '灵髓足够且未满 30 时打坐凝露应可点');
+  await page.locator('#buy-charge-btn').click();
+  await page.waitForTimeout(220);
+  const afterChargeExchange = await gameState(page);
+  check(afterChargeExchange.state.chopCharges === beforeChargeExchange.state.chopCharges + 3 && afterChargeExchange.state.essence === beforeChargeExchange.state.essence - 24, '打坐凝露应扣 24 灵髓换 3 次砍树机会');
+  check((await page.locator('#charge-panel-count').textContent()) === String(afterChargeExchange.state.chopCharges), '兑换后桃露面板数量应刷新');
+  check((await page.locator('#buy-charge-btn').textContent()) === '纳灵 +3', '兑换后按钮应恢复「纳灵 +3」');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(140);
+  check(!(await page.locator('#charge-panel').isVisible()), 'Esc 应关闭桃露面板');
+
+  // 养根晋阶附赠桃露 +3；祟试首通每层附赠 +3。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.state.rootLevel = 2;
+    controller.debugGrantEssence(100000);
+  });
+  const beforeChargeUpgrade = await gameState(page);
+  check(await page.locator('#root-upgrade-btn').isEnabled(), '灵髓足够时应可养根，检查晋阶附赠桃露');
+  await page.locator('#root-upgrade-btn').click();
+  await page.waitForTimeout(240);
+  const afterChargeUpgrade = await gameState(page);
+  check(afterChargeUpgrade.state.rootLevel === beforeChargeUpgrade.state.rootLevel + 1, '养根应晋一阶');
+  check(afterChargeUpgrade.state.chopCharges === beforeChargeUpgrade.state.chopCharges + 3, '养根晋阶应附赠 3 次砍树机会');
+  check(((await page.locator('#hud-toast').textContent()) ?? '').includes('养根晋阶 · 砍树次数 +3'), '养根晋阶时应提示桃露 +3');
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.setRandom(() => 0.5);
+    controller.state.towerCleared = 0;
+    controller.debugSetChopCharges(5);
+  });
+  const beforeChargeTrial = await gameState(page);
+  await page.locator('#trial-btn').click();
+  await page.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+  const duringChargeTrial = await gameState(page);
+  check(duringChargeTrial.state.towerCleared === 1, '桃露用例的祟试首层应胜利并推进层数');
+  check(duringChargeTrial.state.chopCharges === 8, '祟试首通应附赠 3 次砍树机会');
+  await page.locator('#trial-skip').click();
+  await page.waitForSelector('#trial-result:not([hidden])', { timeout: 1500 });
+  check(((await page.locator('#trial-result-reward').textContent()) ?? '').includes('砍树次数 +3'), '祟试首通结果应显示砍树次数 +3');
+  await page.locator('#trial-done').click();
+  await page.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
+
+  // —— 每日修行：真实行为推进日课，领取桃露 / 灵髓；跨日由每秒 tick 清零 ——
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.setRandom(() => 0.99);
+    controller.setAutoResolveDropChoice(true);
+    controller.debugSetDaily({
+      dailyDate: '2000-01-01',
+      dailyChops: 0,
+      dailyLootActions: 0,
+      dailyUpgrades: 0,
+      dailyTrialWins: 0,
+      dailyClaimedMask: 0,
+    });
+    controller.debugSetChopCharges(10);
+  });
+  await page.waitForTimeout(1300);
+  const afterDailyRollover = await gameState(page);
+  check(afterDailyRollover.state.dailyDate !== '2000-01-01' && /^\d{4}-\d{2}-\d{2}$/.test(afterDailyRollover.state.dailyDate), '跨日后每秒 tick 应把日课日期切回本地今天');
+  check(afterDailyRollover.state.dailyChops === 0 && afterDailyRollover.state.dailyLootActions === 0 && afterDailyRollover.state.dailyUpgrades === 0 && afterDailyRollover.state.dailyTrialWins === 0 && afterDailyRollover.state.dailyClaimedMask === 0, '跨日后日课计数与领取标记应清零');
+  check((await page.locator('#daily-badge').textContent()) === '0/4', '顶部修行条应显示已领 0/4');
+  check(((await page.locator('#daily-summary').textContent()) ?? '').includes('已完成 0/4'), '顶部修行条应显示今日完成进度');
+  await page.locator('#daily-btn').click();
+  await page.waitForTimeout(200);
+  check(await page.locator('#daily-panel').isVisible(), '点击顶部修行条应打开今日日课面板');
+  check((await page.locator('.daily-task').count()) === 4, '今日日课应有四项');
+  check((await page.locator('.daily-claim[data-task="0"]').isDisabled()) && (await page.locator('.daily-claim[data-task="0"]').textContent()) === '未完成', '未完成的日课领取按钮应禁用');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(120);
+  check(!(await page.locator('#daily-panel').isVisible()), 'Esc 应关闭今日日课面板');
+
+  // 真实砍 5 刀：只累积 dailyChops，不直接发奖。
+  for (let i = 0; i < 5; i += 1) {
+    await page.locator('#chop-btn').click();
+    await page.waitForTimeout(75);
+  }
+  const afterDailyChops = await gameState(page);
+  check(afterDailyChops.state.dailyChops === 5 && afterDailyChops.state.dailyClaimedMask === 0, '砍 5 次应只推进日课进度，奖励须手动领取');
+  check(((await page.locator('#daily-summary').textContent()) ?? '').includes('已完成 1/4'), '砍树日课完成后顶部应显示已完成 1/4');
+
+  // 两次真实随机掉宝（并自动结算）推进「择器」到 2/2；品质随机值取 0.01，走凡品，不触发新录。
+  for (let i = 0; i < 2; i += 1) {
+    await page.evaluate(() => {
+      const controller = window.__JIANMU.controller;
+      const rolls = [0.99, 0.99, 0.01, 0.01];
+      let index = 0;
+      controller.setRandom(() => rolls[index++] ?? 0.99);
+    });
+    await page.locator('#chop-btn').click();
+    await page.waitForTimeout(240);
+  }
+  const afterDailyLoot = await gameState(page);
+  check(afterDailyLoot.state.dailyLootActions === 2, `两次真实掉落结算应把择器推进到 2/2，实际 ${afterDailyLoot.state.dailyLootActions}`);
+  check(afterDailyLoot.state.drops === afterDailyChops.state.drops + 2, '两次随机命中应新增两件遗物');
+
+  // 真实淬炼一次推进「精进」；桃露另有祟试首通 +3。
+  const temperSlotForDaily = await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const slot = controller.state.equipped.findIndex((item, index) => item && controller.state.tempers[index] < 10);
+    if (slot >= 0) window.__JIANMU.bus.emit('ui:temper-slot', slot);
+    return slot;
+  });
+  await page.waitForTimeout(160);
+  const afterDailyUpgrade = await gameState(page);
+  check(temperSlotForDaily >= 0 && afterDailyUpgrade.state.dailyUpgrades === 1, '成功淬炼一次应把精进推进到 1/1');
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.setRandom(() => 0.5);
+    controller.state.towerCleared = 0;
+    controller.debugSetChopCharges(10);
+  });
+  await page.locator('#trial-btn').click();
+  await page.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+  const afterDailyTrialStart = await gameState(page);
+  check(afterDailyTrialStart.state.dailyTrialWins === 1 && afterDailyTrialStart.state.chopCharges === 13, '祟试胜利应把试炼推进到 1/1 并触发首通桃露 +3');
+  await page.locator('#trial-skip').click();
+  await page.waitForSelector('#trial-result:not([hidden])', { timeout: 1500 });
+  await page.locator('#trial-done').click();
+  await page.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
+  check(((await page.locator('#daily-summary').textContent()) ?? '').includes('已完成 4/4'), '四种真实行为完成后顶部应显示已完成 4/4');
+  check((await page.locator('#daily-badge').textContent()) === '0/4', '未领奖励前顶部已领计数应仍为 0/4');
+  check(((await page.locator('#coach-tip').textContent()) ?? '').includes('今日日课有奖可领'), '有未领日课奖励时底部提示应引导点顶部「修行」');
+
+  await page.locator('#daily-btn').click();
+  await page.waitForTimeout(240);
+  check(await page.locator('#daily-panel').isVisible(), '应能打开完成四项后的今日日课面板');
+  check((await page.locator('.daily-task.is-complete').count()) === 4, '四项日课都应进入完成态');
+  check((await page.locator('.daily-claim:not(:disabled)').count()) === 4, '四项完成且未领时四个领取按钮都应可用');
+  await page.screenshot({ path: join(shots, 'm0-13-daily-panel.png') });
+  const dailyRewards = [[2, 8], [1, 15], [1, 20], [3, 20]];
+  for (let i = 0; i < 4; i += 1) {
+    const beforeDailyClaim = await gameState(page);
+    await page.locator(`.daily-claim[data-task="${i}"]`).click();
+    await page.waitForTimeout(160);
+    const afterDailyClaim = await gameState(page);
+    check((afterDailyClaim.state.dailyClaimedMask & (1 << i)) !== 0, `领取第 ${i} 项日课后应置位领取标记`);
+    check(afterDailyClaim.state.chopCharges === beforeDailyClaim.state.chopCharges + dailyRewards[i][0], `第 ${i} 项日课应发对应桃露奖励`);
+    check(afterDailyClaim.state.essence === beforeDailyClaim.state.essence + dailyRewards[i][1], `第 ${i} 项日课应发对应灵髓奖励`);
+    check((await page.locator(`.daily-claim[data-task="${i}"]`).isDisabled()) && (await page.locator(`.daily-claim[data-task="${i}"]`).textContent()) === '已领', '领取后按钮应变为已领并禁用');
+  }
+  const afterDailyClaims = await gameState(page);
+  check(afterDailyClaims.state.dailyClaimedMask === 15, '四项日课领完后领取掩码应为 1111');
+  check((await page.locator('#daily-progress').textContent()) === '4 / 4', '面板应显示今日已领 4 / 4');
+  check((await page.locator('#daily-badge').textContent()) === '4/4' && ((await page.locator('#daily-btn').getAttribute('class')) ?? '').includes('is-all-claimed'), '领完四项后顶部修行条应进入圆满态');
+  check(((await page.locator('#daily-summary').textContent()) ?? '').includes('今日修行圆满'), '领完四项后顶部应显示今日修行圆满');
+  const claimedAgain = await gameState(page);
+  await page.locator('#daily-close').click();
+  await page.waitForTimeout(120);
+  check(!(await page.locator('#daily-panel').isVisible()), '× 应关闭今日日课面板');
+  check(claimedAgain.state.dailyClaimedMask === 15, '重复关闭打开不应重复发奖');
+
+  // —— 境界与渡劫：修为来自砍树 / 掉宝 / 祟试胜利；满后渡劫，提升四维与道行 ——
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.setRandom(() => 0.99);
+    controller.setAutoResolveDropChoice(true);
+    controller.state.autoChop = false;
+    controller.state.ringProgress = 0;
+    controller.debugSetChopCharges(10);
+    controller.debugSetCultivation(0, 0);
+  });
+  await page.waitForTimeout(140);
+  check((await page.locator('#realm-name').textContent()) === '引气' && (await page.locator('#cultivation-count').textContent()) === '0 / 30', '初始境界应为引气，修为 0 / 30');
+  check(await page.locator('#breakthrough-btn').isDisabled(), '修为未满时渡劫按钮应禁用');
+  await page.locator('#chop-btn').click();
+  await page.waitForTimeout(140);
+  const afterCultivationChop = await gameState(page);
+  check(afterCultivationChop.state.realmLevel === 0 && afterCultivationChop.state.cultivation === 1, '有效砍树一次应获得 1 修为');
+  check((await page.locator('#cultivation-count').textContent()) === '1 / 30', '砍树获得的修为应同步到修为条');
+  check(!(((await page.locator('#realm-strip').getAttribute('class')) ?? '').includes('is-ready')), '修为未满时境界条不应进入可渡劫态');
+
+  // 真实随机掉宝一次：这一刀 +1 修为、掉宝结算再 +(2 + 品质档位=0) = 2，合计从 1 到 4。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const rolls = [0.99, 0.99, 0.01, 0.01];
+    let index = 0;
+    controller.setRandom(() => rolls[index++] ?? 0.99);
+  });
+  await page.locator('#chop-btn').click();
+  await page.waitForTimeout(240);
+  const afterCultivationDrop = await gameState(page);
+  check(afterCultivationDrop.state.drops === afterCultivationChop.state.drops + 1, '境界验收的随机掉宝应命中');
+  check(afterCultivationDrop.state.cultivation === 4, `砍树 +1 与凡品掉宝 +2 修为后应为 4，实际 ${afterCultivationDrop.state.cultivation}`);
+
+  // 祟试首层胜利：6 + 层数 1×2 = 8 修为；从 4 到 12。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.setRandom(() => 0.5);
+    controller.state.towerCleared = 0;
+  });
+  await page.locator('#trial-btn').click();
+  await page.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+  const afterCultivationTrial = await gameState(page);
+  check(afterCultivationTrial.state.towerCleared === 1 && afterCultivationTrial.state.cultivation === 12, '祟试胜利应额外获得 8 修为（4→12）');
+  await page.locator('#trial-skip').click();
+  await page.waitForSelector('#trial-result:not([hidden])', { timeout: 1500 });
+  await page.locator('#trial-done').click();
+  await page.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
+  check((await page.locator('#cultivation-count').textContent()) === '12 / 30', '验收三来源后修为条应显示 12 / 30');
+
+  // 修为满 30 → 渡劫；比较渡劫前后四维、道行、奖励与界面。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.debugSetChopCharges(10);
+    controller.debugSetCultivation(30, 0);
+  });
+  await page.waitForTimeout(180);
+  const beforeBreakthrough = await gameState(page);
+  const beforeBreakthroughPower = powerOf(beforeBreakthrough.state);
+  const beforeBreakthroughAttrs = expectedAttributes(beforeBreakthrough.state);
+  check((await page.locator('#breakthrough-btn').isEnabled()), '修为满后渡劫按钮应可点');
+  check(((await page.locator('#coach-tip').textContent()) ?? '').includes('修为已满'), '修为已满时底部提示应引导点「渡劫」');
+  check((await page.locator('#realm-strip').getAttribute('class'))?.includes('is-ready') === true, '修为满后境界条应进入 is-ready');
+  check(((await page.locator('#realm-strip').getAttribute('title')) ?? '').includes('当前境界：引气'), '境界条 title 应显示当前境界');
+  check(Number(((await page.locator('#stat-attack').textContent()) ?? '').replace(/,/g, '')) === beforeBreakthroughAttrs.attack, '渡劫前顶部攻击应等于境界加成汇总');
+  await page.locator('#breakthrough-btn').click();
+  await page.waitForTimeout(360);
+  const afterBreakthrough = await gameState(page);
+  check(afterBreakthrough.state.realmLevel === 1 && afterBreakthrough.state.cultivation === 0, '渡劫后应进入筑基并清空修为');
+  check(afterBreakthrough.state.essence === beforeBreakthrough.state.essence + 20, '首次渡劫应奖励灵髓 +20');
+  check(afterBreakthrough.state.chopCharges === beforeBreakthrough.state.chopCharges + 3, '首次渡劫应奖励桃露 +3');
+  check(powerOf(afterBreakthrough.state) === beforeBreakthroughPower + 24, '进入筑基应让道行增加 24');
+  check((await page.locator('#realm-name').textContent()) === '筑基' && (await page.locator('#cultivation-count').textContent()) === '0 / 90', '渡劫后境界条应变为筑基 0 / 90');
+  check(await page.locator('#breakthrough-btn').isDisabled(), '渡劫后修为清零，渡劫按钮应再次禁用');
+  check(await page.locator('#breakthrough-overlay').isVisible(), '渡劫时应出现境界突破演出');
+  check((await page.locator('#breakthrough-realm').textContent()) === '筑基' && (await page.locator('#breakthrough-title').textContent()) === '道基初成', '突破演出应显示新境界「筑基 / 道基初成」');
+  check(((await page.locator('#breakthrough-reward').textContent()) ?? '').includes('灵髓 +20') && ((await page.locator('#breakthrough-reward').textContent()) ?? '').includes('桃露 +3'), '突破演出应显示灵髓 +20 与桃露 +3');
+  await page.screenshot({ path: join(shots, 'm0-14-breakthrough.png') });
+  await page.waitForTimeout(900);
+  const afterBreakthroughAttrs = expectedAttributes(afterBreakthrough.state);
+  check(Number(((await page.locator('#power').textContent()) ?? '').replace(/,/g, '')) === powerOf(afterBreakthrough.state), '渡劫后顶部道行应与含境界加成的总道行一致');
+  check(
+    Number(((await page.locator('#stat-attack').textContent()) ?? '').replace(/,/g, '')) === afterBreakthroughAttrs.attack
+      && Number(((await page.locator('#stat-hp').textContent()) ?? '').replace(/,/g, '')) === afterBreakthroughAttrs.hp,
+    '渡劫后顶部攻击与生命应包含境界加成',
+  );
+  await page.waitForTimeout(850);
+  check(!(await page.locator('#breakthrough-overlay').isVisible()), '突破演出应自动结束');
+  const beforeRepeatBreak = await gameState(page);
+  await page.evaluate(() => window.__JIANMU.bus.emit('ui:breakthrough'));
+  await page.waitForTimeout(80);
+  check((await gameState(page)).state.realmLevel === beforeRepeatBreak.state.realmLevel, '修为不足时再次请求渡劫不应生效');
+
+  // 直接拨到「大乘」且修为满，验证最终「真仙」与圆满禁用态。
+  await page.evaluate(() => window.__JIANMU.controller.debugSetCultivation(4800, 7));
+  await page.waitForTimeout(160);
+  check((await page.locator('#realm-name').textContent()) === '大乘' && await page.locator('#breakthrough-btn').isEnabled(), '大乘修为满时应可渡劫真仙');
+  await page.locator('#breakthrough-btn').click();
+  await page.waitForTimeout(240);
+  const afterFinalBreak = await gameState(page);
+  check(afterFinalBreak.state.realmLevel === 8 && afterFinalBreak.state.cultivation === 0, '最终渡劫应进入真仙');
+  check((await page.locator('#realm-name').textContent()) === '真仙' && (await page.locator('#cultivation-count').textContent()) === '道法圆满', '最终境界应显示真仙与道法圆满');
+  check((await page.locator('#breakthrough-btn').isDisabled()) && (await page.locator('#breakthrough-btn').textContent()) === '已证真仙', '真仙后渡劫按钮应禁用并显示已证真仙');
+  check((await page.locator('#breakthrough-overlay').isVisible()) && (await page.locator('#breakthrough-realm').textContent()) === '真仙', '真仙突破演出应显示真仙');
+  await page.waitForTimeout(2100);
+
+  // —— 器纹流派深化：3 件起的行为效果（灵心 / 回响 / 凝髓 / 通明）与对比面板流派预告 ——
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.setRandom(() => 0.99);
+    controller.setAutoResolveDropChoice(true);
+    controller.state.autoChop = false;
+    controller.debugSetCultivation(0, 0);
+    controller.debugSetChopCharges(10);
+  });
+  await page.waitForTimeout(120);
+  const setSchoolRunes = async (target, rest = 'essence') => {
+    await page.evaluate(({ target, rest }) => {
+      const controller = window.__JIANMU.controller;
+      const slots = controller.state.equipped.map((item, index) => (item ? index : -1)).filter((index) => index >= 0);
+      if (slots.length < 3) throw new Error('流派验收需要至少三件已装备遗物');
+      slots.forEach((slot, order) => {
+        if (controller.state.equipped[slot]) controller.state.equipped[slot].rune = order < 3 ? target : rest;
+      });
+      controller.state.ringProgress = 0;
+      controller.debugSetChopCharges(10);
+    }, { target, rest });
+    await page.waitForTimeout(100);
+  };
+
+  // 灵心 · 破势：3 件 → 暴击时额外 +1 年轮。用 [0.01,0.99,0.99] 强制暴击、不连击、不掉宝 → 年轮 3（无流派为 1+1=2）。
+  await setSchoolRunes('crit');
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const rolls = [0.01, 0.99, 0.99];
+    let index = 0;
+    controller.setRandom(() => rolls[Math.min(index++, rolls.length - 1)]);
+  });
+  const beforeCritSchool = await gameState(page);
+  await page.locator('#chop-btn').click();
+  await page.waitForTimeout(160);
+  const afterCritSchool = await gameState(page);
+  check(afterCritSchool.state.chops === beforeCritSchool.state.chops + 1 && afterCritSchool.state.ringProgress === 3, `灵心·破势应让本次暴击年轮额外 +1（期望 3，实际 ${afterCritSchool.state.ringProgress}）`);
+
+  // 回响 · 连流：3 件 → 连击时额外 +1 年轮。临时拉高连击概率，用 [0.99,0.01,0.99] 强制连击、不掉宝 → 1+1+1=3。
+  await setSchoolRunes('ring');
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const item = controller.state.equipped.find(Boolean);
+    window.__schoolSavedCombo = item.stats.combo;
+    item.stats.combo = 0.75;
+    const rolls = [0.99, 0.01, 0.99];
+    let index = 0;
+    controller.setRandom(() => rolls[Math.min(index++, rolls.length - 1)]);
+  });
+  await page.locator('#chop-btn').click();
+  await page.waitForTimeout(160);
+  const afterComboSchool = await gameState(page);
+  check(afterComboSchool.state.ringProgress === 3, `回响·连流应让本次连击年轮额外 +1（期望 3，实际 ${afterComboSchool.state.ringProgress}）`);
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const item = controller.state.equipped.find(Boolean);
+    item.stats.combo = window.__schoolSavedCombo;
+  });
+
+  // 凝髓 · 积微：3 件 → 每次掉宝额外 +1 灵髓。真实掉凡品一次，从 chop-result 读取流派灵髓。
+  await setSchoolRunes('essence', 'crit');
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.debugSetCultivation(0, 0);
+    const rolls = [0.99, 0.99, 0.01, 0.01];
+    let index = 0;
+    controller.setRandom(() => rolls[index++] ?? 0.99);
+    window.__schoolResult = null;
+    window.__schoolHandler = (result) => {
+      window.__schoolResult = { schoolEssenceGain: result.schoolEssenceGain, essenceGain: result.essenceGain, dropped: Boolean(result.drop) };
+      window.__JIANMU.bus.off('chop-result', window.__schoolHandler);
+    };
+    window.__JIANMU.bus.on('chop-result', window.__schoolHandler);
+  });
+  await page.locator('#chop-btn').click();
+  await page.waitForTimeout(240);
+  const essenceSchoolResult = await page.evaluate(() => window.__schoolResult);
+  check(essenceSchoolResult && essenceSchoolResult.dropped && essenceSchoolResult.schoolEssenceGain === 1, '凝髓·积微应让本次掉宝额外获得 1 点灵髓');
+
+  // 通明 · 回流：3 件 → 自动砍树 10% 概率返还桃露。用首掷 0 必中返还，之后 0.99 避免暴击/掉宝。
+  await setSchoolRunes('auto', 'essence');
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.debugSetChopCharges(10);
+    const rolls = [0, 0.99, 0.99];
+    let index = 0;
+    controller.setRandom(() => rolls[Math.min(index++, rolls.length - 1)]);
+    window.__autoSchoolResult = null;
+    window.__autoSchoolHandler = (result) => {
+      window.__autoSchoolResult = { chargeRefunded: result.chargeRefunded };
+      window.__JIANMU.bus.off('chop-result', window.__autoSchoolHandler);
+    };
+    window.__JIANMU.bus.on('chop-result', window.__autoSchoolHandler);
+    controller.state.autoChop = true;
+    controller.chop('auto');
+    controller.state.autoChop = false;
+    controller.syncAutoTimer();
+  });
+  await page.waitForTimeout(160);
+  const afterAutoSchool = await gameState(page);
+  const autoSchoolResult = await page.evaluate(() => window.__autoSchoolResult);
+  check(autoSchoolResult?.chargeRefunded === true && afterAutoSchool.state.chopCharges === 10, '通明·回流应在自动砍树时返还本次桃露');
+
+  // 掉宝对比面板：已有 2 件灵心，新遗物是第 3 件 → 应预告「点亮灵心·破势」。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const slots = controller.state.equipped.map((item, index) => (item ? index : -1)).filter((index) => index >= 0);
+    const base = controller.state.equipped[slots[0]];
+    slots.forEach((slot, order) => {
+      const item = controller.state.equipped[slot];
+      if (item) item.rune = order < 2 ? 'crit' : 'essence';
+    });
+    const candidate = JSON.parse(JSON.stringify(base));
+    candidate.id = 'preview-only';
+    candidate.rune = 'crit';
+    candidate.name = '听雨 · 兵刃';
+    window.__JIANMU.bus.emit('drop-choice', {
+      item: candidate,
+      current: null,
+      canEquip: true,
+      powerBefore: 1000,
+      powerOnEquip: 1012,
+      powerOnDismantle: 1000,
+      essenceOnDismantle: 10,
+      state: controller.state,
+    });
+  });
+  await page.waitForTimeout(150);
+  const schoolPreview = (await page.locator('#drop-choice-school').textContent()) ?? '';
+  check(schoolPreview.includes('点亮「灵心·破势」') && schoolPreview.includes('暴击时额外得 1 点年轮'), '对比面板应预告第三件灵心会点亮破势流派');
+  // 这是直接广播的纯 UI 预览，没有真实 pendingDrop（真实面板本来就必须选择，不能 Esc 跳过）；读出预告后手动收起。
+  await page.evaluate(() => { document.getElementById('drop-choice').hidden = true; });
+  await page.waitForTimeout(100);
+  check(!(await page.locator('#drop-choice').isVisible()), '流派对比预览读出后应收起');
+
+  // 便捷连砍：桃露面板一键连砍至多 5 刀（每 160ms 一刀），中途遇待选会停；这里用 0.99 随机避免掉宝。
+  await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.setRandom(() => 0.99);
+    controller.setAutoResolveDropChoice(true);
+    controller.state.autoChop = false;
+    controller.state.ringProgress = 0;
+    controller.debugSetChopCharges(10);
+  });
+  const beforeMultiChop = await gameState(page);
+  await page.locator('#charges-btn').click();
+  await page.waitForSelector('#charge-panel:not([hidden])', { timeout: 1000 });
+  check((await page.locator('#multi-chop-btn').textContent()) === '连砍 5 次' && await page.locator('#multi-chop-btn').isEnabled(), '桃露充足时应显示可点的连砍 5 次按钮');
+  await page.locator('#multi-chop-btn').click();
+  await page.waitForTimeout(1050);
+  const afterMultiChop = await gameState(page);
+  check(afterMultiChop.state.chops === beforeMultiChop.state.chops + 5, '一键连砍应连续完成 5 刀');
+  check(afterMultiChop.state.chopCharges === beforeMultiChop.state.chopCharges - 5, '一键连砍应消耗 5 次桃露');
+  check(!(await page.locator('#charge-panel').isVisible()), '点连砍后应关闭桃露面板让出舞台');
+
+  // —— 藏器匣与换装预设：替换旧器入匣、匣内换装/分解、三套预设保存与交换 ——
+  const stashReplace = await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.state.stash = [];
+    controller.state.gearPresets = [null, null, null];
+    controller.state.autoChop = false;
+    const slot = controller.state.equipped.findIndex((item) => Boolean(item));
+    const oldItem = JSON.parse(JSON.stringify(controller.state.equipped[slot]));
+    const candidate = JSON.parse(JSON.stringify(oldItem));
+    candidate.id = 'stash-test-strong';
+    candidate.name = '藏匣验收 · 强器';
+    candidate.power = oldItem.power + 500;
+    candidate.qualityIndex = Math.min(8, oldItem.qualityIndex + 1);
+    candidate.locked = false;
+    candidate.slotId = slot;
+    const resolved = controller.resolveDrop(candidate, 0);
+    controller.saveNow();
+    controller.emitState('settings');
+    return {
+      slot,
+      oldId: oldItem.id,
+      newId: candidate.id,
+      outcome: resolved.outcome,
+      stashLength: controller.state.stash.length,
+      stashFirst: controller.state.stash[0]?.id ?? null,
+      equippedId: controller.state.equipped[slot]?.id ?? null,
+    };
+  });
+  check(stashReplace.outcome === 'better' && stashReplace.stashLength === 1 && stashReplace.stashFirst === stashReplace.oldId, '替换成功后旧遗物应自动收入藏器匣');
+  check(stashReplace.equippedId === stashReplace.newId, '替换后的新遗物应穿在当前器位');
+  await page.waitForTimeout(160);
+  check((await page.locator('#stash-count').textContent()) === '1', '顶部藏器匣按钮应显示已存 1 件');
+  check(((await page.locator('#coach-tip').textContent()) ?? '').includes('藏器匣有 1 件旧器'), '有旧器进匣时底部提示应提醒查看藏器匣');
+  await page.locator('#stash-btn').click();
+  await page.waitForSelector('#stash-panel:not([hidden])', { timeout: 1000 });
+  check((await page.locator('#stash-capacity').textContent()) === '1 / 24', '藏器匣应显示 1 / 24');
+  check((await page.locator('#preset-list .preset-card').count()) === 3, '换装预设应有三套');
+  check((await page.locator('#stash-list .stash-item').count()) === 1, '藏器匣应渲染 1 件旧器');
+  await page.locator('#stash-list .stash-item[data-stash-index="0"]').click();
+  await page.waitForTimeout(100);
+  check(((await page.locator('#stash-detail-text').textContent()) ?? '').includes('当前器位：藏匣验收 · 强器'), '选中藏器后详情应显示当前器位对比');
+  check((await page.locator('#stash-equip-btn').textContent()) === '换装（交换）', '有空位可交换时按钮应显示换装（交换）');
+  await page.locator('#stash-equip-btn').click();
+  await page.waitForTimeout(160);
+  const stashAfterEquip = await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    return {
+      equippedId: controller.state.equipped.find((item) => Boolean(item))?.id ?? null,
+      stashFirst: controller.state.stash[0]?.id ?? null,
+      stashLength: controller.state.stash.length,
+    };
+  });
+  check(stashAfterEquip.equippedId === stashReplace.oldId && stashAfterEquip.stashFirst === stashReplace.newId && stashAfterEquip.stashLength === 1, '匣内换装应与当前器位交换且不改变匣容量');
+  check(await page.locator('#stash-panel').isVisible(), '匣内换装后藏器面板应保持打开并刷新');
+
+  // 存入预设甲，当前器装保持在身；然后改动当前器装的道行，再点穿戴把预设换回来。
+  await page.locator('#preset-list .preset-card[data-preset="0"] .preset-action[data-preset-action="save"]').click();
+  await page.waitForTimeout(160);
+  const presetSaved = await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const preset = controller.state.gearPresets[0];
+    const first = preset?.equipped.find((item) => Boolean(item)) ?? null;
+    return { exists: Boolean(preset), firstId: first?.id ?? null, firstPower: first?.power ?? 0, temperSum: preset?.tempers.reduce((sum, value) => sum + value, 0) ?? 0 };
+  });
+  check(presetSaved.exists && presetSaved.firstId === stashReplace.oldId, '存入预设甲应保存当前整套十二器');
+  check((await page.locator('#preset-list .preset-card.is-saved').count()) === 1, '保存后预设甲应显示已存与穿戴按钮');
+  await page.screenshot({ path: join(shots, 'm0-16-stash.png') });
+  const presetMutation = await page.evaluate((power) => {
+    const controller = window.__JIANMU.controller;
+    const item = controller.state.equipped.find((entry) => Boolean(entry));
+    item.power += 777;
+    controller.saveNow();
+    controller.emitState('settings');
+    return { id: item.id, power: item.power, oldPower: power };
+  }, presetSaved.firstPower);
+  await page.waitForTimeout(160);
+  await page.locator('#preset-list .preset-card[data-preset="0"] .preset-action[data-preset-action="apply"]').click();
+  await page.waitForTimeout(180);
+  const presetApplied = await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const active = controller.state.equipped.find((item) => Boolean(item));
+    const stored = controller.state.gearPresets[0]?.equipped.find((item) => Boolean(item)) ?? null;
+    return { activeId: active?.id ?? null, activePower: active?.power ?? 0, storedId: stored?.id ?? null, storedPower: stored?.power ?? 0 };
+  });
+  check(presetApplied.activeId === presetSaved.firstId && presetApplied.activePower < presetMutation.power, '穿戴预设应把整套器装与器阶换回保存时的快照');
+  check(presetApplied.storedId === presetMutation.id && presetApplied.storedPower === presetMutation.power, '被换下来的当前整套器装应存入同一预设以便再换回');
+  check((await page.locator('#preset-list .preset-card[data-preset="0"] .preset-action[data-preset-action="apply"]').count()) === 1, '交换后预设甲仍可再次穿戴');
+
+  // 分解一件藏器：从匣中移除并按凝髓加成获得灵髓。
+  await page.locator('#stash-list .stash-item[data-stash-index="0"]').click();
+  await page.waitForTimeout(80);
+  const beforeStashDismantle = await gameState(page);
+  const stashDetailBeforeDismantle = (await page.locator('#stash-detail-text').textContent()) ?? '';
+  check(stashDetailBeforeDismantle.includes('藏匣验收 · 强器'), '交换后藏器匣里应是刚换下来的强器');
+  await page.locator('#stash-dismantle-btn').click();
+  await page.waitForTimeout(160);
+  const afterStashDismantle = await gameState(page);
+  check(afterStashDismantle.state.stash.length === 0 && afterStashDismantle.state.essence > beforeStashDismantle.state.essence, '分解藏器应从匣中移除并把灵髓入账');
+  check(await page.locator('#stash-empty').isVisible(), '分解完最后一件后应显示藏器匣为空提示');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  check(!(await page.locator('#stash-panel').isVisible()), 'Esc 应关闭藏器匣');
+
+  // —— 祟试终章：第 10 层镇祟王（半血狂祟 + 每三次出手祟爆重击）与首通称号 / 头像框 ——
+  const beforeBoss = await page.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    // 这套验收存档只有中段练度，凑不出真实终局满装；临时换一把「镇祟试炼」测试器，
+    // 让固定随机 0.5 下也能撑到半血狂祟并触发至少一次祟爆重击（只改主页面测试状态，迁移用独立 context）。
+    const template = controller.state.equipped.find((item) => Boolean(item));
+    const testWeapon = JSON.parse(JSON.stringify(template));
+    testWeapon.id = 'boss-test-weapon';
+    testWeapon.name = '镇祟试炼 · 斩祟斧';
+    testWeapon.slotId = 0;
+    testWeapon.qualityIndex = 8;
+    testWeapon.power = 6500;
+    testWeapon.rune = 'ring';
+    testWeapon.locked = false;
+    testWeapon.stats = { attack: 5200, hp: 36000, defense: 1500, agility: 900, combo: 0.3, crit: 0.3, stun: 0, dodge: 0, lifesteal: 0, counter: 0 };
+    controller.state.equipped = Array.from({ length: 12 }, () => null);
+    controller.state.equipped[0] = testWeapon;
+    controller.state.tempers = Array.from({ length: 12 }, () => 0);
+    controller.setRandom(() => 0.5);
+    controller.state.autoChop = false;
+    controller.state.towerCleared = 9;
+    controller.debugSetCultivation(0, 8);
+    controller.debugSetChopCharges(10);
+    controller.saveNow();
+    controller.emitState('settings');
+    window.__bossResult = null;
+    window.__bossHandler = (payload) => {
+      window.__bossResult = {
+        victory: payload.result.victory,
+        rounds: payload.result.rounds,
+        events: payload.result.events.map((event) => ({ kind: event.kind, text: event.text, round: event.round })),
+        floorNumber: payload.floorNumber,
+        firstClear: payload.firstClear,
+        reward: payload.reward,
+        hasNextFloor: payload.hasNextFloor,
+        towerCleared: payload.state.towerCleared,
+        chopChargesGain: payload.chopChargesGain,
+      };
+      window.__JIANMU.bus.off('trial-started', window.__bossHandler);
+    };
+    window.__JIANMU.bus.on('trial-started', window.__bossHandler);
+    return { essence: controller.state.essence, chopCharges: controller.state.chopCharges, towerCleared: controller.state.towerCleared, realmLevel: controller.state.realmLevel };
+  });
+  await page.waitForTimeout(100);
+  await page.locator('#trial-btn').click();
+  await page.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+  await page.waitForTimeout(180);
+  const bossResult = await page.evaluate(() => window.__bossResult);
+  check(bossResult !== null && bossResult.floorNumber === 10, '镇祟塔第 10 层应进入镇祟王战');
+  check((await page.locator('#trial-floor-label').textContent())?.includes('第 10 层 / 共 10 层') === true, '终章祟试标题应为第 10 层 / 共 10 层');
+  check((await page.locator('#trial-enemy-name').textContent()) === '镇祟王', '终章敌人应为镇祟王');
+  check(bossResult.victory === true, `当前终局练度应能击败镇祟王（实际 rounds=${bossResult.rounds}）`);
+  const bossPhaseEvents = bossResult.events.filter((event) => event.kind === 'phase');
+  const bossHeavyEvents = bossResult.events.filter((event) => event.text.startsWith('祟爆！'));
+  check(bossPhaseEvents.length === 1 && bossPhaseEvents[0].text.includes('狂祟'), '镇祟王半血时应触发一次狂祟阶段事件');
+  check(bossHeavyEvents.length >= 1, '镇祟王应至少打出一次祟爆蓄力重击');
+  check(bossResult.firstClear === true && bossResult.reward === 5200 && bossResult.hasNextFloor === false, '镇祟王首通应发 5200 灵髓且没有下一层');
+  const afterBossState = await gameState(page);
+  check(afterBossState.state.towerCleared === 10, '击败镇祟王后 towerCleared 应到 10');
+  check(afterBossState.state.essence === beforeBoss.essence + 5200, '镇祟王首通应发 5200 灵髓');
+  check(afterBossState.state.chopCharges === beforeBoss.chopCharges + 3, '镇祟王首通应附赠 3 次桃露');
+  check((await page.locator('#honor-title').textContent()) === '镇祟真人', '通关镇祟塔后应有镇祟真人称号');
+  check((await page.locator('#honor-title').getAttribute('class'))?.includes('is-honor') === true, '镇祟真人称号应带高亮样式');
+  check((await page.locator('.hud-avatar').getAttribute('class'))?.includes('is-zhensu') === true, '通关后头像应带上镇祟金框');
+  check((await page.locator('#trial-tile-state').textContent()) === '圆满', '通关后祟试快捷格应显示圆满');
+  // 等待战斗演出推进到狂祟阶段，截下 Boss 狂祟与阶段提示。
+  await page.waitForSelector('#trial-enemy-side.is-enraged', { timeout: 12000 });
+  await page.waitForTimeout(140);
+  await page.screenshot({ path: join(shots, 'm0-17-boss.png') });
+  check((await page.locator('#trial-enemy-side').getAttribute('class'))?.includes('is-enraged') === true, '狂祟阶段敌方头像区应保持 is-enraged');
+  await page.locator('#trial-skip').click();
+  await page.waitForSelector('#trial-result:not([hidden])', { timeout: 1500 });
+  check((await page.locator('#trial-result-title').textContent()) === '镇祟塔圆满', '终章胜利结果应显示镇祟塔圆满');
+  check(((await page.locator('#trial-result-reward').textContent()) ?? '').includes('灵髓 +5,200'), '终章结果应显示 5200 灵髓首胜奖励');
+  check(((await page.locator('#trial-tip').textContent()) ?? '').includes('十层皆净'), '终章提示应显示十层皆净');
+  check(await page.locator('#trial-next').isHidden(), '终章胜利后不应再有下一层按钮');
+  await page.locator('#trial-done').click();
+  await page.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
+  await page.waitForTimeout(150);
+  check((await page.locator('#trial-btn').getAttribute('title'))?.includes('已清净') === true, '通关后镇祟塔入口提示应变为已清净');
+  await page.screenshot({ path: join(shots, 'm0-18-victory.png') });
+
+  // —— 应用内检查更新：最新不扰民；远端有更新时显示金色更新胶囊，点击后带版本参数重载 ——
+  check((await page.evaluate(() => window.__JIANMU.update?.version)) === '0.3.0', '页面应暴露当前应用版本 0.3.0');
+  await page.locator('#guide-btn').click();
+  await page.waitForSelector('#guide-panel:not([hidden])', { timeout: 1000 });
+  await page.waitForTimeout(260);
+  await page.locator('#update-btn').click();
+  await page.waitForFunction(
+    () => {
+      const el = document.getElementById('hud-toast');
+      return Boolean(el && !el.hidden && (el.textContent ?? '').includes('已是最新版本'));
+    },
+    undefined,
+    { timeout: 4000 },
+  );
+  check((await page.locator('#update-pill').isHidden()), '没有新版本时不应出现更新胶囊');
+  await page.waitForFunction(() => !document.getElementById('update-btn').disabled, undefined, { timeout: 2000 });
+  await page.route('**/version.json**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ version: '9.9.9', build: 'smoke-update-build', builtAt: '2026-12-21T23:59:00Z', notes: 'smoke update' }),
+  }));
+  await page.locator('#update-btn').click();
+  await page.waitForURL((url) => url.searchParams.get('v') === 'smoke-update-build', { timeout: 6000 });
+  await waitForGame(page);
+  await page.waitForSelector('#update-pill:not([hidden])', { timeout: 5000 });
+  check(((await page.locator('#update-pill').textContent()) ?? '').includes('9.9.9'), '远端构建更新时更新胶囊应显示新版本号');
+  await page.screenshot({ path: join(shots, 'm0-20-update.png') });
+  await page.unroute('**/version.json**');
+  await page.goto(gameUrl, { waitUntil: 'networkidle' });
+  await waitForGame(page);
+  await page.waitForTimeout(300);
+  check(await page.locator('#update-pill').isHidden(), '回到最新构建后更新胶囊应隐藏');
+
+  // v2 → v6：旧存档缺 tempers、器纹与属性，读入补默认并写回 v6，不丢进度。
+  const migrationContext = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: new URL(gameUrl).origin,
+          localStorage: [
+            {
+              name: 'jianmu-save-v2',
+              value: JSON.stringify({
+        version: 2,
+        equipped: [null, null, { id: 'legacy-robe', slotId: 2, qualityIndex: 3, name: '旧录·法袍', power: 123 }],
+        ringProgress: 2,
+        essence: 321,
+        chops: 45,
+        drops: 7,
+        rootLevel: 5,
+        autoChop: false,
+        soundOn: true,
+      }),
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const migrationPage = await migrationContext.newPage();
+  await migrationPage.goto(gameUrl, { waitUntil: 'networkidle' });
+  await waitForGame(migrationPage);
+  const migrated = await migrationPage.evaluate(() => ({
+    state: window.__JIANMU.controller.state,
+    v6: localStorage.getItem('jianmu-save-v6'),
+  }));
+  check(migrated.state.version === 6 && migrated.state.rootLevel === 5, 'v2 存档应迁移为 v6 并保留根脉阶位');
+  check(migrated.state.towerCleared === 0, 'v2 迁移后祟试应从第一层开始');
+  check(migrated.state.essence === 321 && migrated.state.equipped[2]?.name === '旧录·法袍', 'v2 迁移应保留灵髓与装备');
+  check(Array.isArray(migrated.state.tempers) && migrated.state.tempers.length === 12 && migrated.state.tempers.every((level) => level === 0), 'v2 迁移后器阶默认全为 0');
+  check(RUNE_IDS.includes(migrated.state.equipped[2]?.rune), 'v2 迁移的遗物应获得合法器纹');
+  const migratedStats = migrated.state.equipped[2]?.stats;
+  check(
+    migratedStats && migratedStats.attack > 0 && migratedStats.hp > 0 &&
+      BATTLE_IDS.every((id) => typeof migratedStats[id] === 'number') &&
+      BATTLE_IDS.filter((id) => migratedStats[id] > 0).length === 2,
+    'v2 迁移的遗物应补齐四维与两项战斗属性',
+  );
+  check(migrated.v6 !== null, 'v2 迁移后应写出 jianmu-save-v6');
+  await migrationContext.close();
+
+  // v3 → v6：已经有的器纹与器阶要保留，补齐属性与默认的祟试层数。
+  const v3Tempers = Array.from({ length: 12 }, (_, index) => (index === 1 ? 2 : 0));
+  const migrationV3Context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: new URL(gameUrl).origin,
+          localStorage: [
+            {
+              name: 'jianmu-save-v3',
+              value: JSON.stringify({
+                version: 3,
+                equipped: [null, { id: 'v3-crown', slotId: 1, qualityIndex: 4, name: '三录·冠冕', power: 250, rune: 'auto' }],
+                tempers: v3Tempers,
+                ringProgress: 1,
+                essence: 999,
+                chops: 70,
+                drops: 12,
+                rootLevel: 6,
+                autoChop: false,
+                soundOn: true,
+              }),
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const migrationV3Page = await migrationV3Context.newPage();
+  await migrationV3Page.goto(gameUrl, { waitUntil: 'networkidle' });
+  await waitForGame(migrationV3Page);
+  const migratedV3 = await migrationV3Page.evaluate(() => ({
+    state: window.__JIANMU.controller.state,
+    v6: localStorage.getItem('jianmu-save-v6'),
+  }));
+  check(migratedV3.state.version === 6 && migratedV3.state.rootLevel === 6 && migratedV3.state.essence === 999, 'v3 存档迁移应保留根脉与灵髓');
+  check(migratedV3.state.towerCleared === 0, 'v3 迁移后祟试应从第一层开始');
+  check(migratedV3.state.tempers?.[1] === 2, 'v3 迁移应保留已有器阶');
+  check(migratedV3.state.equipped[1]?.rune === 'auto' && migratedV3.state.equipped[1]?.power === 250, 'v3 迁移应保留已有器纹与道行');
+  check(
+    migratedV3.state.equipped[1]?.stats?.attack > 0 && migratedV3.state.equipped[1]?.stats?.hp > 0 &&
+      BATTLE_IDS.filter((id) => migratedV3.state.equipped[1].stats[id] > 0).length === 2,
+    'v3 迁移应为旧遗物补齐四维与两项战斗属性',
+  );
+  check(migratedV3.v6 !== null, 'v3 迁移后应写出 jianmu-save-v6');
+  await migrationV3Context.close();
+
+  // v4 → v6：保留已有属性、器纹与器阶，补默认的祟试层数（towerCleared: 0）与 locked:false。
+  const v4Tempers = Array.from({ length: 12 }, (_, index) => (index === 7 ? 3 : 0));
+  const v4Stats = { attack: 400, hp: 1800, defense: 60, agility: 290, combo: 0.04, crit: 0.02, stun: 0, dodge: 0, lifesteal: 0, counter: 0 };
+  const migrationV4Context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: new URL(gameUrl).origin,
+          localStorage: [
+            {
+              name: 'jianmu-save-v4',
+              value: JSON.stringify({
+                version: 4,
+                equipped: [null, null, null, null, null, null, null, { id: 'v4-ring', slotId: 7, qualityIndex: 5, name: '四录·指环', power: 480, rune: 'crit', stats: v4Stats }],
+                tempers: v4Tempers,
+                ringProgress: 2,
+                essence: 1234,
+                chops: 88,
+                drops: 20,
+                rootLevel: 7,
+                autoChop: false,
+                soundOn: true,
+              }),
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const migrationV4Page = await migrationV4Context.newPage();
+  await migrationV4Page.goto(gameUrl, { waitUntil: 'networkidle' });
+  await waitForGame(migrationV4Page);
+  const migratedV4 = await migrationV4Page.evaluate(() => ({
+    state: window.__JIANMU.controller.state,
+    v6: localStorage.getItem('jianmu-save-v6'),
+  }));
+  check(migratedV4.state.version === 6 && migratedV4.state.rootLevel === 7 && migratedV4.state.essence === 1234, 'v4 存档迁移应保留根脉与灵髓');
+  check(migratedV4.state.towerCleared === 0, 'v4 迁移后祟试层数应默认从 0 开始');
+  check(migratedV4.state.tempers?.[7] === 3, 'v4 迁移应保留已有器阶');
+  check(migratedV4.state.equipped[7]?.rune === 'crit' && migratedV4.state.equipped[7]?.power === 480, 'v4 迁移应保留已有器纹与道行');
+  check(migratedV4.state.equipped[7]?.stats?.attack === 400 && migratedV4.state.equipped[7]?.stats?.combo === 0.04, 'v4 迁移应原样保留已有属性');
+  check(migratedV4.state.equipped[7]?.locked === false, 'v4 迁移应给旧遗物补 locked:false');
+  check(migratedV4.v6 !== null, 'v4 迁移后应写出 jianmu-save-v6');
+  await migrationV4Context.close();
+
+  // v5 → v6：属性与祟试进度都在；旧遗物补 locked:false。
+  const v5Equipped = Array.from({ length: 12 }, () => null);
+  v5Equipped[0] = {
+    id: 'v5-blade', slotId: 0, qualityIndex: 6, name: '五录·兵刃', power: 777, rune: 'ring',
+    stats: { attack: 610, hp: 2100, defense: 110, agility: 240, combo: 0.05, crit: 0.015, stun: 0, dodge: 0.02, lifesteal: 0.01, counter: 0 },
+  };
+  const v5Tempers = Array.from({ length: 12 }, (_, index) => (index === 0 ? 4 : 0));
+  const migrationV5Context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: new URL(gameUrl).origin,
+          localStorage: [
+            {
+              name: 'jianmu-save-v5',
+              value: JSON.stringify({
+                version: 5,
+                equipped: v5Equipped,
+                tempers: v5Tempers,
+                ringProgress: 3,
+                essence: 4321,
+                chops: 100,
+                drops: 30,
+                rootLevel: 9,
+                towerCleared: 4,
+                autoChop: false,
+                soundOn: true,
+              }),
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const migrationV5Page = await migrationV5Context.newPage();
+  await migrationV5Page.goto(gameUrl, { waitUntil: 'networkidle' });
+  await waitForGame(migrationV5Page);
+  const migratedV5 = await migrationV5Page.evaluate(() => ({
+    state: window.__JIANMU.controller.state,
+    v6: localStorage.getItem('jianmu-save-v6'),
+  }));
+  check(migratedV5.state.version === 6 && migratedV5.state.rootLevel === 9 && migratedV5.state.essence === 4321, 'v5 存档迁移应保留根脉与灵髓');
+  check(migratedV5.state.towerCleared === 4, 'v5 迁移应保留已有祟试层数');
+  check(migratedV5.state.tempers?.[0] === 4, 'v5 迁移应保留已有器阶');
+  check(migratedV5.state.equipped[0]?.rune === 'ring' && migratedV5.state.equipped[0]?.power === 777, 'v5 迁移应保留已有器纹与道行');
+  check(migratedV5.state.equipped[0]?.stats?.attack === 610 && migratedV5.state.equipped[0]?.locked === false, 'v5 迁移应保留属性并给旧遗物补 locked:false');
+  check(migratedV5.v6 !== null, 'v5 迁移后应写出 jianmu-save-v6');
+  await migrationV5Context.close();
+
+  // v7 → v6 撤回迁移：v7（木灵版本）的最新进度优先于旧 v6 存档；已喂到 3 级退回 120+220 灵髓；删掉 v7 键且不再有 companionLevel。
+  const rollbackEquipped = Array.from({ length: 12 }, () => null);
+  rollbackEquipped[0] = {
+    id: 'v7-crown', slotId: 0, qualityIndex: 7, name: '七录·冠冕', power: 888, rune: 'crit', locked: true,
+    stats: { attack: 700, hp: 2500, defense: 130, agility: 260, combo: 0.04, crit: 0.02, stun: 0, dodge: 0.03, lifesteal: 0, counter: 0.01 },
+  };
+  const rollbackTempers = Array.from({ length: 12 }, (_, index) => (index === 0 ? 6 : 0));
+  const staleV6Equipped = Array.from({ length: 12 }, () => null);
+  staleV6Equipped[0] = { id: 'stale', slotId: 0, qualityIndex: 0, name: '旧录·兵刃', power: 10, rune: 'auto', stats: { attack: 1, hp: 10, defense: 1, agility: 1, combo: 0, crit: 0, stun: 0, dodge: 0, lifesteal: 0, counter: 0 } };
+  const rollbackContext = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: new URL(gameUrl).origin,
+          localStorage: [
+            {
+              name: 'jianmu-save-v7',
+              value: JSON.stringify({
+                version: 7,
+                equipped: rollbackEquipped,
+                tempers: rollbackTempers,
+                ringProgress: 2,
+                essence: 6789,
+                chops: 120,
+                drops: 50,
+                rootLevel: 9,
+                towerCleared: 4,
+                companionLevel: 3,
+                autoChop: false,
+                soundOn: true,
+              }),
+            },
+            {
+              name: 'jianmu-save-v6',
+              value: JSON.stringify({
+                version: 6,
+                equipped: staleV6Equipped,
+                tempers: Array.from({ length: 12 }, () => 0),
+                ringProgress: 0,
+                essence: 111,
+                chops: 1,
+                drops: 1,
+                rootLevel: 1,
+                towerCleared: 0,
+                autoChop: false,
+                soundOn: true,
+              }),
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const rollbackPage = await rollbackContext.newPage();
+  await rollbackPage.goto(gameUrl, { waitUntil: 'networkidle' });
+  await waitForGame(rollbackPage);
+  const rolledBack = await rollbackPage.evaluate(() => ({
+    state: window.__JIANMU.controller.state,
+    v6: localStorage.getItem('jianmu-save-v6'),
+    v7: localStorage.getItem('jianmu-save-v7'),
+    hasCompanion: Object.prototype.hasOwnProperty.call(window.__JIANMU.controller.state, 'companionLevel'),
+  }));
+  check(rolledBack.state.version === 6 && rolledBack.state.rootLevel === 9 && rolledBack.state.essence === 6789 + 120 + 220, 'v7 撤回应以 v7 最新进度迁回 v6（不被旧 v6 覆盖），并退回已花喂养灵髓 340');
+  check(rolledBack.state.towerCleared === 4, 'v7 撤回迁移应保留祟试层数');
+  check(rolledBack.state.tempers?.[0] === 6 && rolledBack.state.equipped[0]?.locked === true, 'v7 撤回迁移应保留器阶与护纹锁定');
+  check(rolledBack.state.equipped[0]?.rune === 'crit' && rolledBack.state.equipped[0]?.stats?.attack === 700, 'v7 撤回迁移应保留器纹与属性');
+  check(rolledBack.hasCompanion === false, '撤回后状态不应再有 companionLevel');
+  check(rolledBack.v7 === null, '撤回迁移后应删除 jianmu-save-v7');
+  const rolledBackV6 = rolledBack.v6 ? JSON.parse(rolledBack.v6) : null;
+  check(rolledBackV6?.version === 6 && rolledBackV6.essence === 6789 + 120 + 220 && !('companionLevel' in rolledBackV6), '撤回后写出的 v6 存档应含退回灵髓且不含木灵字段');
+  await rollbackContext.close();
+
+  check(errors.length === 0, `控制台出现报错：\n${errors.join('\n')}`);
+
+  console.log(
+    JSON.stringify(
+      {
+        url: gameUrl,
+        afterManual: { power: powerOf(afterManual.state), drops: afterManual.state.drops },
+        afterAuto: { power: powerOf(afterAuto.state), drops: afterAuto.state.drops },
+        stressChops,
+        rootLevelAfterUpgrade: afterUpgrade.state.rootLevel,
+        ringSkillAfterDrop: ringSkillState.state.ringProgress,
+        essenceSkillGain: afterEssenceSkillDrop.state.essence - essenceBeforeSkillDrop,
+        tianchengRingGain: afterTiancheng.state.ringProgress,
+        finalRootLevelAfterReload: (await gameState(page)).state.rootLevel,
+        temperedSlot: targetSlot,
+        tempersAfterReload: afterGearReload.state.tempers,
+        runeRefineTest: { from: targetItem.rune, to: refinedRune, cost: runeRefineCost },
+        runeReforgeTest: { to: targetedRune, cost: reforgeCost, locked: afterLock.state.equipped[targetSlot].locked },
+        lockedDropKept: afterLockedDrop.state.equipped[targetSlot].id === lockedItemBeforeDrop.id,
+        powerBeforeTemper,
+        powerAfterTemper: powerOf(afterTemper.state),
+        attributesAfterReload: expectedAttributes(afterGearReload.state),
+        comboTestChance: comboChance,
+        comboTestRing: afterCombo.state.ringProgress,
+        randomDropTest: {
+          afterFourMisses: { ring: afterRandomMisses.state.ringProgress, drops: afterRandomMisses.state.drops, charges: afterRandomMisses.state.chopCharges },
+          afterHit: { ring: afterRandomHit.state.ringProgress, drops: afterRandomHit.state.drops, charges: afterRandomHit.state.chopCharges },
+        },
+        chargeTest: {
+          afterDew: afterDew.state.chopCharges,
+          afterExchange: afterChargeExchange.state.chopCharges,
+          afterRootUpgrade: afterChargeUpgrade.state.chopCharges,
+          afterTrialFirstClear: duringChargeTrial.state.chopCharges,
+        },
+        dailyTest: {
+          rolloverDate: afterDailyRollover.state.dailyDate,
+          afterChops: afterDailyChops.state.dailyChops,
+          afterLoot: afterDailyLoot.state.dailyLootActions,
+          afterUpgrade: afterDailyUpgrade.state.dailyUpgrades,
+          afterTrial: afterDailyTrialStart.state.dailyTrialWins,
+          afterClaimsMask: afterDailyClaims.state.dailyClaimedMask,
+          afterClaimsCharges: afterDailyClaims.state.chopCharges,
+        },
+        realmTest: {
+          afterChop: afterCultivationChop.state.cultivation,
+          afterDrop: afterCultivationDrop.state.cultivation,
+          afterTrial: afterCultivationTrial.state.cultivation,
+          firstBreakRealm: afterBreakthrough.state.realmLevel,
+          firstBreakPower: powerOf(afterBreakthrough.state),
+          finalRealm: afterFinalBreak.state.realmLevel,
+        },
+        trialBoonTest: {
+          firstAttack: firstTrialAttack,
+          boostedAttack: boostedTrialAttack,
+        },
+        schoolTest: {
+          critRing: afterCritSchool.state.ringProgress,
+          comboRing: afterComboSchool.state.ringProgress,
+          essenceBonus: essenceSchoolResult?.schoolEssenceGain ?? 0,
+          autoRefund: autoSchoolResult?.chargeRefunded === true,
+        },
+        multiChopTest: {
+          chops: afterMultiChop.state.chops - beforeMultiChop.state.chops,
+          charges: afterMultiChop.state.chopCharges,
+        },
+        stashTest: {
+          replaceOutcome: stashReplace.outcome,
+          stashAfterReplace: stashReplace.stashLength,
+          stashAfterSwap: stashAfterEquip.stashLength,
+          presetSaved: presetSaved.exists,
+          presetSwapped: presetApplied.storedPower === presetMutation.power,
+          dismantledStash: afterStashDismantle.state.stash.length,
+        },
+        bossTest: {
+          victory: bossResult.victory,
+          rounds: bossResult.rounds,
+          phaseEvents: bossPhaseEvents.length,
+          heavyEvents: bossHeavyEvents.length,
+          towerCleared: afterBossState.state.towerCleared,
+          reward: bossResult.reward,
+        },
+        guideTest: {
+          autoOpened: guideAutoOpened,
+          steps: 4,
+          coachTip: await page.locator('#coach-tip').textContent(),
+        },
+        updateTest: {
+          currentVersion: '0.3.0',
+          latestToast: true,
+          remoteManifestVersion: '9.9.9',
+          reloadedToLatest: true,
+        },
+        trialEssenceGain: afterTrialReload.state.essence - beforeTrial.state.essence,
+        towerClearedAfterReload: afterTrialReload.state.towerCleared,
+        rootProbabilityTitle: rootTitle,
+        latestQualityAfterUpgrade: latestQuality,
+        revealQuality,
+        afterReload: {
+          power: powerOf(afterReload.state),
+          drops: afterReload.state.drops,
+          rootLevel: afterReload.state.rootLevel,
+        },
+        screenshots: [
+          'm0-01-initial.png',
+          'm0-02-after-chops.png',
+          'm0-03-reveal.png',
+          'm0-04-root-growth.png',
+          'm0-05-root-six.png',
+          'm0-06-root-nine.png',
+          'm0-08-gear-detail.png',
+          'm0-09-character-panel.png',
+          'm0-10-trial.png',
+          'm0-11-drop-choice.png',
+          'm0-12-charge-panel.png',
+          'm0-13-daily-panel.png',
+          'm0-14-breakthrough.png',
+          'm0-15-trial-boons.png',
+          'm0-16-stash.png',
+          'm0-17-boss.png',
+          'm0-18-victory.png',
+          'm0-19-guide.png',
+          'm0-20-update.png',
+        ],
+      },
+      null,
+      2,
+    ),
+  );
+} finally {
+  await browser.close();
+}

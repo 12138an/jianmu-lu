@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#171411" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>建木录 · M0</title>
+  </head>
+  <body>
+    <div
+      id="file-open-help"
+      hidden
+      style="position:fixed;inset:0;z-index:9999;place-items:center;padding:40px;background:#efe6d4;color:#2b2118;font-family:'KaiTi','STKaiti',serif;"
+    >
+      <div style="max-width:760px;padding:42px 48px;border:1px solid rgba(90,65,40,.35);border-radius:18px;background:rgba(255,250,238,.82);box-shadow:0 20px 60px rgba(60,40,20,.15);line-height:1.9;">
+        <div style="display:inline-block;background:#a63724;color:#f8ecd2;padding:8px 12px;border-radius:6px;font-weight:bold;">无名</div>
+        <h1 style="font-size:42px;margin:18px 0 8px;color:#241b14;">建木录</h1>
+        <p style="font-size:22px;color:#8a2e20;font-weight:bold;margin:0 0 16px;">不要直接双击 index.html —— 浏览器会拦截本地脚本，所以这里显示空白。</p>
+        <p style="font-size:19px;margin:12px 0;">请回到文件夹，双击 <strong>play.cmd</strong>。等黑色窗口出现 <code>Local: http://127.0.0.1:5173/</code> 后，浏览器会自动打开游戏。</p>
+        <p style="font-size:19px;margin:12px 0;">如果服务器已经启动，也可以直接点击：<a href="http://127.0.0.1:5173/" style="color:#265f52;font-weight:bold;">http://127.0.0.1:5173/</a></p>
+        <p style="font-size:15px;color:#7d6a54;margin:20px 0 0;">运行依赖本地 Node 与 Vite；游戏本体离线运行，无需联网。</p>
+      </div>
+    </div>
+
+    <div id="shell">
+      <div id="game-canvas" aria-hidden="true"></div>
+
+      <div id="ui">
+        <header class="main-top">
+          <div class="hud-avatar" aria-hidden="true"><span>猿</span></div>
+          <div class="hud-who">
+            <div class="hero-line">灵猿小妖 · 无名</div>
+            <div class="hud-realm">都广之野 · 建木残根 <span id="honor-title">寻道</span></div>
+          </div>
+          <div class="power-block">
+            <div class="power-row">
+              <span class="power-label">道行</span>
+              <span id="power" class="power-number">12</span>
+              <span class="power-suffix">道</span>
+            </div>
+          </div>
+          <div class="resource-row" aria-label="资源与次数">
+            <button id="charges-btn" type="button" class="res-pill res-pill--charges" title="砍树次数 · 桃露（点击查看获取途径）">
+              <i class="res-icon" aria-hidden="true">桃</i><b id="chop-charges">15</b><span class="res-cap">/30</span><span class="res-plus" aria-hidden="true">＋</span>
+            </button>
+            <span class="res-pill res-pill--essence"><i class="res-icon" aria-hidden="true">髓</i><b id="essence">0</b></span>
+            <span class="res-pill"><i class="res-icon" aria-hidden="true">叩</i><b id="chops">0</b></span>
+            <span class="res-pill"><i class="res-icon" aria-hidden="true">录</i><b id="drops-stat">0</b></span>
+          </div>
+        </header>
+
+        <button id="daily-btn" type="button" class="notice-bar daily-bar" title="打开今日修行">
+          <span class="notice-tag">修行</span>
+          <span class="notice-text" id="daily-summary">今日修行 · 点此查看日课与奖励</span>
+          <span class="notice-count" id="daily-badge">0/4</span>
+          <span class="notice-arrow" aria-hidden="true">›</span>
+        </button>
+        <div id="hud-toast" class="hud-toast" role="status" aria-live="polite" hidden></div>
+        <button id="update-pill" type="button" class="update-pill" hidden title="发现新版本，点击更新后重新载入游戏">发现新版本 · 点此更新</button>
+
+        <section class="stage-overlay" aria-label="建木根脉与年轮">
+          <div class="realm-block root-block" id="root-block">
+            <div class="root-title"><b id="root-name">一阶 · 枯根</b></div>
+            <div class="root-meta">
+              <span id="root-cap">可出：凡品</span>
+              <span class="meta-dot">·</span>
+              <span id="root-sub">下一阶：解锁 灵品</span>
+            </div>
+          </div>
+          <div id="realm-strip" class="realm-strip" title="境界与修为">
+            <span class="realm-strip-label">境界</span>
+            <b id="realm-name" class="realm-name">引气</b>
+            <div class="cultivation-bar" role="progressbar" aria-label="修为进度" aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
+              <i id="cultivation-fill"></i>
+              <span class="cultivation-shine" aria-hidden="true"></span>
+            </div>
+            <span id="cultivation-count" class="cultivation-count">0 / 30</span>
+            <button id="breakthrough-btn" type="button" class="breakthrough-btn" disabled>渡劫</button>
+          </div>
+          <div class="progress-line">
+            <div class="ring-row" id="ring-row" aria-label="年轮机缘与掉宝概率">
+              <span class="ring-label">年轮</span>
+              <div class="ring-pips" id="ring-pips" aria-hidden="true">
+                <i></i><i></i><i></i><i></i>
+              </div>
+              <span class="ring-count"><b id="ring-count">0</b> / <span id="ring-total">4</span></span>
+              <span id="ring-chance" class="ring-chance">掉率 6%</span>
+            </div>
+            <div class="root-action">
+              <span class="root-cost">灵髓 <b id="root-cost">8</b></span>
+              <button id="root-upgrade-btn" type="button" class="root-upgrade-btn">养根</button>
+            </div>
+          </div>
+          <button id="attr-cards" type="button" class="attr-cards" aria-label="查看完整角色属性" title="点击查看详细属性">
+            <span class="attr-cell"><span class="attr-name">攻击</span><b id="stat-attack">0</b></span>
+            <span class="attr-cell"><span class="attr-name">生命</span><b id="stat-hp">0</b></span>
+            <span class="attr-cell"><span class="attr-name">防御</span><b id="stat-defense">0</b></span>
+            <span class="attr-cell"><span class="attr-name">敏捷</span><b id="stat-agility">0</b></span>
+          </button>
+          <div id="root-skill" class="root-skill">年轮技 · 三阶解锁「回环」</div>
+        </section>
+
+        <section class="equip-board" aria-label="十二器与最近所得">
+          <div class="equip-head">
+            <span class="equip-title">十二器</span>
+            <div class="equip-head-right">
+              <span class="equip-hint">点击器格 · 器匣 / 淬炼 / 器纹</span>
+              <button id="stash-btn" type="button" class="stash-open-btn" title="打开藏器匣与换装预设">藏器匣 <b id="stash-count">0</b>/<span id="stash-cap">24</span></button>
+            </div>
+          </div>
+          <div class="equip-layout">
+            <div id="gear-grid" class="gear-grid" aria-label="十二器"></div>
+            <aside class="recent-card" aria-label="最近所得">
+              <div class="recent-head"><span>最近所得</span><b id="drop-count">0</b></div>
+              <ul id="drop-log" class="drop-log" aria-live="polite"></ul>
+              <div class="recent-foot">叩木得旧世遗物</div>
+            </aside>
+          </div>
+        </section>
+
+        <div class="bottom-meta">
+          <div id="coach-tip" class="control-hint">点树 / <kbd>空格</kbd> / 大斧砍树 · 每次耗 1 次桃露</div>
+          <div class="bottom-meta-actions">
+            <button id="guide-btn" type="button" class="guide-link" title="打开修行手札与当前建议">手札</button>
+            <button id="debug-btn" type="button" class="debug-link" aria-expanded="false" title="调试面板（F1）">调试 <kbd>F1</kbd></button>
+          </div>
+        </div>
+
+        <nav class="bottom-nav" aria-label="主要操作">
+          <button id="auto-btn" type="button" class="nav-btn" aria-pressed="false" title="自动砍树开关">
+            <span class="nav-icon" aria-hidden="true">自</span>
+            <span class="nav-text"><b class="nav-label">自动</b><span class="quick-sub" id="auto-state">关</span></span>
+          </button>
+          <button id="sound-btn" type="button" class="nav-btn" aria-pressed="true" title="音效开关">
+            <span class="nav-icon" aria-hidden="true">音</span>
+            <span class="nav-text"><b class="nav-label">音效</b><span class="quick-sub" id="sound-state">开</span></span>
+          </button>
+          <button id="chop-btn" type="button" class="chop-btn" title="砍树（空格）" aria-label="砍树">
+            <span class="chop-rings" aria-hidden="true"></span>
+            <span class="chop-axe-glyph" aria-hidden="true">斧</span>
+            <b>砍树</b>
+            <span class="chop-hint">空格</span>
+          </button>
+          <button id="trial-btn" type="button" class="nav-btn nav-btn--trial" title="镇祟塔 · 祟试（自动战斗）">
+            <span class="nav-icon" aria-hidden="true">祟</span>
+            <span class="nav-text"><b class="nav-label">祟试</b><span class="quick-sub" id="trial-tile-state">第1层</span></span>
+          </button>
+          <button id="attr-btn" type="button" class="nav-btn" title="查看详细属性面板">
+            <span class="nav-icon" aria-hidden="true">属</span>
+            <span class="nav-text"><b class="nav-label">属性</b><span class="quick-sub">详情</span></span>
+          </button>
+        </nav>
+
+        <aside id="debug-panel" class="debug-panel" hidden aria-label="调试面板">
+          <div class="debug-head">
+            <span>调试面板</span>
+            <kbd>F1</kbd>
+          </div>
+          <div class="debug-row"><span>FPS</span><b id="fps">--</b></div>
+          <div class="debug-row"><span>反馈延迟</span><b id="latency">--</b></div>
+          <div class="debug-actions">
+            <button type="button" data-force="5">演·仙品</button>
+            <button type="button" data-force="6">演·神品</button>
+            <button type="button" data-force="7">演·圣品</button>
+            <button type="button" data-force="8">演·道品</button>
+          </div>
+          <button id="reset-btn" type="button" class="danger-btn">重置进度</button>
+          <p class="debug-note">仅供测试；正式版移除强制掉落入口。</p>
+        </aside>
+
+        <div id="daily-panel" class="charge-panel daily-panel" hidden>
+          <div class="charge-card daily-card" role="dialog" aria-modal="true" aria-label="每日修行">
+            <button id="daily-close" class="charge-close" type="button" aria-label="关闭">×</button>
+            <div class="charge-head">
+              <span class="charge-seal daily-seal" aria-hidden="true">课</span>
+              <div>
+                <div class="charge-kicker">每日修行 · 子时换日</div>
+                <h2 class="charge-title">今日日课</h2>
+              </div>
+            </div>
+            <p class="daily-intro">完成日课领取桃露与灵髓 · 今日已领 <b id="daily-progress">0 / 4</b></p>
+            <div id="daily-tasks" class="daily-tasks"></div>
+            <p class="charge-note">日课按本地日历日重置，进度与领取记录存于本机存档。砍树、择器、精进、试炼各算各的，全部是游戏内产出。</p>
+          </div>
+        </div>
+
+        <div id="charge-panel" class="charge-panel" hidden>
+          <div class="charge-card" role="dialog" aria-modal="true" aria-label="砍树次数与桃露">
+            <button id="charge-close" class="charge-close" type="button" aria-label="关闭">×</button>
+            <div class="charge-head">
+              <span class="charge-seal" aria-hidden="true">桃</span>
+              <div>
+                <div class="charge-kicker">建木灵露 · 砍树次数</div>
+                <h2 class="charge-title">桃露</h2>
+              </div>
+            </div>
+            <div class="charge-balance">
+              <div class="charge-balance-main"><b id="charge-panel-count">15</b><span>/ <span id="charge-panel-cap">30</span></span></div>
+              <div class="charge-balance-sub">每次砍树消耗 1 次 · 年轮越满，掉宝概率越高</div>
+            </div>
+            <div class="charge-regen">
+              <div class="charge-regen-head"><b>自然回气</b><span id="charge-panel-timer">下一滴桃露 03:00 后</span></div>
+              <div class="charge-regen-bar"><i id="charge-regen-fill"></i></div>
+              <small>每 3 分钟自动恢复 1 次，离线也会恢复；最多储存 30 次。桃露用尽时自动砍树会暂停等待。</small>
+            </div>
+            <div class="charge-section charge-section--batch">
+              <div class="charge-section-title">便捷连砍</div>
+              <div class="charge-way">
+                <div class="charge-way-text"><b>连砍五斧</b><span>一键消耗至多 5 次桃露 · 遇掉宝选择自动停</span></div>
+                <button id="multi-chop-btn" type="button" class="charge-act">连砍 5 次</button>
+              </div>
+            </div>
+            <div class="charge-section">
+              <div class="charge-section-title">获取桃露</div>
+              <div class="charge-way">
+                <div class="charge-way-text"><b>今日晨露</b><span>每天可领一次 · 砍树次数 +10</span></div>
+                <button id="daily-dew-btn" type="button" class="charge-act">领取 +10</button>
+              </div>
+              <div class="charge-way">
+                <div class="charge-way-text"><b>打坐凝露</b><span>以灵髓换桃露 · 24 灵髓 → 砍树次数 +3</span></div>
+                <button id="buy-charge-btn" type="button" class="charge-act">纳灵 +3</button>
+              </div>
+              <div class="charge-way">
+                <div class="charge-way-text"><b>镇祟塔首通</b><span>每层首胜额外 +3 次 · 已通 <b id="charge-tower-count">0</b> / 10 层</span></div>
+                <span class="charge-tag">首通自动发放</span>
+              </div>
+              <div class="charge-way">
+                <div class="charge-way-text"><b>建木养根</b><span>每次晋阶额外 +3 次</span></div>
+                <span class="charge-tag">晋阶自动发放</span>
+              </div>
+            </div>
+            <p class="charge-note">桃露来自建木灵根与日常修行，只在本机存档里流转，不涉及现实货币、广告或联网。</p>
+          </div>
+        </div>
+
+        <div id="drop-choice" class="drop-choice" hidden>
+          <div class="drop-choice-sheet" role="dialog" aria-modal="true" aria-label="新得遗物">
+            <div class="drop-choice-head">
+              <span id="drop-choice-quality" class="drop-choice-quality">凡品</span>
+              <b id="drop-choice-name" class="drop-choice-name">听松 · 兵刃</b>
+              <span id="drop-choice-delta" class="drop-choice-delta">道行 +9</span>
+            </div>
+            <div class="drop-choice-main">
+              <div class="drop-choice-glyph" id="drop-choice-glyph">兵</div>
+              <div class="drop-choice-info">
+                <div class="drop-choice-sub" id="drop-choice-sub">器位：兵刃 · 道行 22</div>
+                <div class="drop-choice-stats" id="drop-choice-stats"></div>
+                <div class="drop-choice-rune" id="drop-choice-rune">器纹：回响 · …</div>
+                <div class="drop-choice-school" id="drop-choice-school"></div>
+              </div>
+            </div>
+            <div class="drop-choice-current" id="drop-choice-current">当前器位：尚未得</div>
+            <div class="drop-choice-stash" id="drop-choice-stash"></div>
+            <div class="drop-choice-actions">
+              <button id="drop-choice-dismantle" type="button" class="choice-btn choice-btn--dismantle">分解 <small id="drop-choice-essence">灵髓 +2</small></button>
+              <button id="drop-choice-equip" type="button" class="choice-btn choice-btn--gold">替换 <small id="drop-choice-equip-label">道行 +9</small></button>
+            </div>
+          </div>
+        </div>
+
+        <div id="breakthrough-overlay" class="breakthrough-overlay" hidden aria-live="assertive">
+          <div class="breakthrough-flash" aria-hidden="true"></div>
+          <span class="breakthrough-bolt breakthrough-bolt--a" aria-hidden="true"></span>
+          <span class="breakthrough-bolt breakthrough-bolt--b" aria-hidden="true"></span>
+          <div class="breakthrough-content">
+            <span class="breakthrough-seal" aria-hidden="true">破</span>
+            <div class="breakthrough-kicker">雷劫已渡 · 破境重生</div>
+            <h2 id="breakthrough-realm" class="breakthrough-realm">筑基</h2>
+            <p id="breakthrough-title" class="breakthrough-title">道基初成</p>
+            <p id="breakthrough-reward" class="breakthrough-reward">境界突破 · 四维与道行提升</p>
+          </div>
+        </div>
+
+        <div id="reveal" class="reveal" hidden role="dialog" aria-modal="true" aria-label="新录">
+          <div class="reveal-rays" aria-hidden="true"></div>
+          <div class="reveal-card" id="reveal-card">
+            <div class="reveal-kicker">白泽图 · 新录</div>
+            <div class="reveal-quality" id="reveal-quality">神品</div>
+            <div class="reveal-sigil"><span id="reveal-glyph">兵</span></div>
+            <div class="reveal-name" id="reveal-name">青岚·兵刃</div>
+            <div class="reveal-outcome" id="reveal-outcome">入藏</div>
+            <div class="reveal-power">道行 <b id="reveal-power">0</b></div>
+            <div class="reveal-close-hint">点击任意处收入囊中</div>
+          </div>
+        </div>
+
+        <div id="gear-detail" class="gear-detail" hidden>
+          <div class="gear-detail-card" role="dialog" aria-modal="true" aria-label="器匣">
+            <button id="gear-detail-close" type="button" class="gear-detail-close" aria-label="关闭器匣">×</button>
+            <div class="gear-detail-head">
+              <div class="gear-detail-glyph" id="detail-glyph">佩</div>
+              <div class="gear-detail-title">
+                <div class="gear-detail-name" id="detail-name">听松·玉佩</div>
+                <div class="gear-detail-meta" id="detail-meta">凡品 · 玉佩 · 基础道行 10</div>
+              </div>
+              <div class="gear-detail-power"><span>道行</span><b id="detail-power">10</b></div>
+            </div>
+            <div class="gear-detail-rune">
+              <span class="gear-detail-rune-glyph" id="detail-rune-glyph">回</span>
+              <div class="gear-detail-rune-text">
+                <b id="detail-rune-name">回响</b>
+                <span id="detail-rune-desc">年轮圆满时，4% 概率多留 1 点年轮</span>
+              </div>
+              <div class="gear-detail-rune-action">
+                <span id="detail-rune-cost">灵髓 12</span>
+                <button id="detail-rune-btn" type="button" class="detail-rune-btn" title="消耗灵髓重新感悟一条器纹，结果不会与当前相同">洗炼</button>
+                <button id="detail-lock-btn" type="button" class="detail-lock-btn" aria-pressed="false" title="护纹：锁定此遗物与当前器纹，自动换装不会替换">护纹</button>
+              </div>
+            </div>
+            <div class="gear-detail-reforge" aria-label="定向重铸">
+              <div class="reforge-head">
+                <span class="reforge-title">定向重铸</span>
+                <span class="reforge-hint">选一条新器纹 · 灵髓 <b id="detail-reforge-cost">36</b></span>
+              </div>
+              <div class="reforge-options" id="detail-reforge-options"></div>
+              <div class="reforge-resonance" id="detail-resonance-hint"></div>
+            </div>
+            <div class="gear-detail-attrs" aria-label="遗物属性">
+              <div class="gear-detail-primary">
+                <span>攻击 <b id="detail-attack">0</b></span>
+                <span>生命 <b id="detail-hp">0</b></span>
+                <span>防御 <b id="detail-defense">0</b></span>
+                <span>敏捷 <b id="detail-agility">0</b></span>
+              </div>
+              <div class="gear-detail-battle" id="detail-battle"></div>
+            </div>
+            <div class="gear-detail-temper">
+              <div class="gear-detail-temper-info">
+                <span>器阶</span><b id="detail-temper-level">+0</b>
+                <span id="detail-temper-bonus">道行加成 +0%</span>
+              </div>
+              <div class="gear-detail-temper-action">
+                <span id="detail-temper-cost">灵髓 4</span>
+                <button id="detail-temper-btn" type="button" class="detail-temper-btn">淬炼</button>
+              </div>
+            </div>
+            <div class="gear-detail-note">器阶随器位永久保留，换装不丢；淬炼与养根共用灵髓。护纹后自动换装不会替换此遗物，解锁后才能洗炼或重铸。</div>
+          </div>
+        </div>
+
+        <div id="guide-panel" class="guide-panel" hidden>
+          <div class="guide-card" role="dialog" aria-modal="true" aria-label="修行手札">
+            <button id="guide-close" type="button" class="guide-close" aria-label="关闭修行手札">×</button>
+            <div class="guide-head">
+              <span class="guide-seal" aria-hidden="true">札</span>
+              <div>
+                <div class="guide-kicker">初入建木 · 修行路线</div>
+                <h2 class="guide-title">修行手札</h2>
+              </div>
+            </div>
+            <p class="guide-lead">不知道先做什么？跟着这条线走：<b>叩木得器 → 择器归匣 → 养根渡劫 → 祟试验道</b>。</p>
+            <div class="guide-steps">
+              <section class="guide-step">
+                <span class="guide-num" aria-hidden="true">01</span>
+                <div><h3>叩木得器</h3><p>点大斧、点树或按空格砍树，每次耗 1 次桃露。桃露每 3 分钟自然回 1 次；顶部「桃」可领每日晨露、用灵髓凝露。顶部「修行」每天还有四项日课，完成后记得逐项领奖。</p></div>
+              </section>
+              <section class="guide-step">
+                <span class="guide-num" aria-hidden="true">02</span>
+                <div><h3>择器归匣</h3><p>掉落后先看道行、四维与器纹，再选替换或分解。替换下来的旧器自动进藏器匣，可换装、分解或存进三套预设。同种器纹达到 3 / 6 / 9 件会觉醒对应流派。</p></div>
+              </section>
+              <section class="guide-step">
+                <span class="guide-num" aria-hidden="true">03</span>
+                <div><h3>养根渡劫</h3><p>灵髓用于养根晋阶、淬炼器位、洗炼与重铸器纹、护纹。根脉决定可掉品质与年轮技；淬炼与器纹直接抬四维。修为满后点境界条右侧金色「渡劫」，进入下一境界。</p></div>
+              </section>
+              <section class="guide-step">
+                <span class="guide-num" aria-hidden="true">04</span>
+                <div><h3>祟试验道</h3><p>底部「祟试」是十层自动战斗：每层首通送灵髓与桃露，层间三签选一；终章镇祟王半血狂祟，通关可得「镇祟真人」称号与金框头像。卡关就回来换流派、换预设或补器阶。</p></div>
+              </section>
+            </div>
+            <div class="guide-current">
+              <span>现在可以做什么</span>
+              <b id="guide-advice">先点中间的大斧砍树；掉落后在对比面板选「替换」穿上第一件遗物。</b>
+            </div>
+            <div class="guide-foot">
+              <span>所有进度只保存在本机 · 无联网、无内购、无广告</span>
+              <div class="guide-foot-actions">
+                <button id="update-btn" type="button" class="update-btn" title="检查是否有新版本"><span id="update-btn-label">检查更新</span></button>
+                <button id="guide-cta" type="button" class="guide-cta">开始修行</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="stash-panel" class="stash-panel" hidden>
+          <div class="stash-card" role="dialog" aria-modal="true" aria-label="藏器匣与换装预设">
+            <button id="stash-close" type="button" class="stash-close" aria-label="关闭藏器匣">×</button>
+            <div class="stash-head">
+              <span class="stash-seal" aria-hidden="true">藏</span>
+              <div>
+                <div class="stash-kicker">旧器归匣 · 流派随心</div>
+                <h2 class="stash-title">藏器匣</h2>
+              </div>
+            </div>
+            <p class="stash-note">替换遗物时，旧器自动收入藏器匣（最多 <b id="stash-capacity">0 / 24</b> 件）。仓满时再次替换会把旧器自动分解为灵髓；藏器可随时换装或分解，换装同样受护纹锁定约束。</p>
+            <section class="stash-section" aria-label="换装预设">
+              <div class="stash-section-head"><h3>换装预设</h3><span>保存整套十二器与器阶 · 一键交换当前器装</span></div>
+              <div id="preset-list" class="preset-list"></div>
+            </section>
+            <section class="stash-section" aria-label="藏器列表">
+              <div class="stash-section-head"><h3>匣中藏器</h3><span>点击一件藏器查看 · 换装 / 分解</span></div>
+              <div id="stash-list" class="stash-list"></div>
+              <div id="stash-empty" class="stash-empty" hidden>藏器匣还空着。替换下来的旧器会出现在这里。</div>
+              <div class="stash-detail">
+                <span id="stash-detail-text" class="stash-detail-text">选择一件藏器查看</span>
+                <div class="stash-detail-actions">
+                  <button id="stash-dismantle-btn" type="button" class="stash-act stash-act--ghost" disabled>分解</button>
+                  <button id="stash-equip-btn" type="button" class="stash-act stash-act--gold" disabled>换装</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <div id="character-panel" class="character-panel" hidden>
+          <div class="character-card" role="dialog" aria-modal="true" aria-label="详细属性">
+            <button id="character-close" type="button" class="gear-detail-close character-close" aria-label="关闭详细属性">×</button>
+            <div class="character-head">
+              <div class="character-seal" aria-hidden="true">灵</div>
+              <div class="character-heading">
+                <div class="character-kicker">灵猿小妖 · 无名</div>
+                <div class="character-title">详细属性</div>
+              </div>
+              <div class="character-power"><span>道行</span><b id="sheet-power">12</b><i>道</i></div>
+            </div>
+            <div class="character-columns">
+              <section class="character-section" aria-label="基础属性">
+                <h3 class="character-section-title"><span>基础属性</span><i>四维</i></h3>
+                <dl class="attr-list">
+                  <div class="attr-line"><dt><span class="attr-glyph" aria-hidden="true">攻</span>攻击</dt><dd id="sheet-attack">0</dd></div>
+                  <div class="attr-line"><dt><span class="attr-glyph" aria-hidden="true">命</span>生命</dt><dd id="sheet-hp">0</dd></div>
+                  <div class="attr-line"><dt><span class="attr-glyph" aria-hidden="true">防</span>防御</dt><dd id="sheet-defense">0</dd></div>
+                  <div class="attr-line"><dt><span class="attr-glyph" aria-hidden="true">敏</span>敏捷</dt><dd id="sheet-agility">0</dd></div>
+                </dl>
+              </section>
+              <section class="character-section" aria-label="战斗属性">
+                <h3 class="character-section-title"><span>战斗属性</span><i>六项均参与祟试</i></h3>
+                <dl class="attr-list">
+                  <div class="attr-line"><dt><span class="attr-glyph" aria-hidden="true">连</span>连击</dt><dd id="stat-combo">0%</dd></div>
+                  <div class="attr-line attr-line-featured"><dt><span class="attr-glyph" aria-hidden="true">爆</span>暴击</dt><dd id="crit-stat" title="基础 18% + 根脉天成 + 器纹·灵心 + 装备暴击">18%</dd></div>
+                  <div class="attr-line"><dt><span class="attr-glyph" aria-hidden="true">晕</span>击晕</dt><dd id="stat-stun">0%</dd></div>
+                  <div class="attr-line"><dt><span class="attr-glyph" aria-hidden="true">闪</span>闪避</dt><dd id="stat-dodge">0%</dd></div>
+                  <div class="attr-line"><dt><span class="attr-glyph" aria-hidden="true">吸</span>吸血</dt><dd id="stat-lifesteal">0%</dd></div>
+                  <div class="attr-line"><dt><span class="attr-glyph" aria-hidden="true">反</span>反击</dt><dd id="stat-counter">0%</dd></div>
+                </dl>
+              </section>
+            </div>
+            <div class="resonance-block" aria-label="器纹共鸣">
+              <div class="resonance-head"><span class="resonance-title">器纹共鸣</span><span class="resonance-hint">同名器纹 3 / 6 / 9 件 · 逐重增强</span></div>
+              <div class="resonance-grid" id="resonance-grid"></div>
+            </div>
+            <div class="character-note">连击、暴击已影响叩木；六项战斗属性与四维现在全部参与「祟试」。属性仍会从装备、器纹与器阶中正常成长。</div>
+          </div>
+        </div>
+
+        <div id="trial-panel" class="trial-panel" hidden>
+          <div class="trial-card" role="dialog" aria-modal="true" aria-label="祟试">
+            <button id="trial-close" type="button" class="trial-close" aria-label="退出祟试">×</button>
+            <div class="trial-head">
+              <div class="trial-kicker">镇祟塔 · 祟试</div>
+              <div class="trial-title"><span>祟试</span><b id="trial-floor-label">第 1 层 / 共 10 层</b></div>
+              <div class="trial-reward"><span>首胜</span>灵髓 <b id="trial-reward">30</b></div>
+            </div>
+            <div class="trial-boons" id="trial-boons" hidden></div>
+            <div class="trial-arena" id="trial-arena">
+              <div class="trial-side trial-side--player" id="trial-player-side">
+                <div class="trial-name-row"><span class="trial-name" id="trial-player-name">灵猿小妖</span><span class="trial-sub" id="trial-player-title">无名</span></div>
+                <div class="trial-portrait" id="trial-player-glyph">灵</div>
+                <div class="trial-hp-label"><span>气血</span><b id="trial-player-hp">120</b><span class="trial-hp-max">/ <span id="trial-player-hp-max">120</span></span></div>
+                <div class="trial-hpbar"><i id="trial-player-hpbar"></i></div>
+                <div class="trial-triple"><span>攻 <b id="trial-player-atk">12</b></span><span>防 <b id="trial-player-def">4</b></span><span>敏 <b id="trial-player-agi">8</b></span></div>
+              </div>
+              <div class="trial-center" aria-hidden="true"><span class="trial-vs">对阵</span><b id="trial-round">第 1 回合</b></div>
+              <div class="trial-side trial-side--enemy" id="trial-enemy-side">
+                <div class="trial-name-row"><span class="trial-name" id="trial-enemy-name">窃叶魇</span><span class="trial-sub" id="trial-enemy-title">偷嚼嫩芽的小祟</span></div>
+                <div class="trial-portrait trial-portrait--enemy" id="trial-enemy-glyph">魇</div>
+                <div class="trial-hp-label"><span>气血</span><b id="trial-enemy-hp">180</b><span class="trial-hp-max">/ <span id="trial-enemy-hp-max">180</span></span></div>
+                <div class="trial-hpbar"><i id="trial-enemy-hpbar"></i></div>
+                <div class="trial-triple"><span>攻 <b id="trial-enemy-atk">14</b></span><span>防 <b id="trial-enemy-def">2</b></span><span>敏 <b id="trial-enemy-agi">4</b></span></div>
+              </div>
+            </div>
+            <div class="trial-log" id="trial-log" aria-live="polite"></div>
+            <div class="trial-foot">
+              <span class="trial-tip" id="trial-tip">祟气涌动，自动过招中…</span>
+              <div class="trial-actions">
+                <button id="trial-skip" type="button" class="trial-btn trial-btn--ghost">跳过演出</button>
+                <button id="trial-done" type="button" class="trial-btn" hidden>退下</button>
+                <button id="trial-retry" type="button" class="trial-btn trial-btn--gold" hidden>再试一次</button>
+                <button id="trial-next" type="button" class="trial-btn trial-btn--gold" hidden>下一层</button>
+              </div>
+            </div>
+            <div class="trial-result" id="trial-result" hidden>
+              <div class="trial-result-seal" id="trial-result-seal">胜</div>
+              <div class="trial-result-copy"><b id="trial-result-title">祟退</b><span id="trial-result-reward">首胜 · 灵髓 +30</span></div>
+            </div>
+            <div class="trial-boon-overlay" id="trial-boon-overlay" hidden role="dialog" aria-modal="true" aria-label="祟途三签">
+              <div class="trial-boon-sheet">
+                <div class="trial-boon-kicker">祟途 · 层间择签</div>
+                <h3 class="trial-boon-title">择一吉签，护你下一程</h3>
+                <p class="trial-boon-sub">吉签只在本次祟途生效；关闭祟试或重试会清空。同名吉签可以叠加。</p>
+                <div class="trial-boon-options" id="trial-boon-options"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      if (window.location.protocol === 'file:') {
+        var fileHelp = document.getElementById('file-open-help');
+        fileHelp.hidden = false;
+        fileHelp.style.display = 'grid';
+        document.getElementById('shell').style.display = 'none';
+      }
+    </script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

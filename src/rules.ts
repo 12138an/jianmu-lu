@@ -1,0 +1,1640 @@
+/** 纯规则：品质、十二器、掉落、道行、存档。不依赖 Phaser 或 DOM。 */
+
+export interface QualityDef {
+  name: string;
+  color: string;
+  /** 是否触发全屏“新录”演出。 */
+  reveal: boolean;
+}
+
+export const QUALITIES: readonly QualityDef[] = [
+  { name: '凡', color: '#9C9587', reveal: false },
+  { name: '灵', color: '#7FA98A', reveal: false },
+  { name: '玄', color: '#5E88C7', reveal: false },
+  { name: '地', color: '#8E72C9', reveal: false },
+  { name: '天', color: '#D2A34C', reveal: false },
+  { name: '仙', color: '#DD7A4D', reveal: false },
+  { name: '神', color: '#D95563', reveal: true },
+  { name: '圣', color: '#EFD37A', reveal: true },
+  { name: '道', color: '#F8F0DC', reveal: true },
+];
+
+export interface RootLevelDef {
+  title: string;
+  /** 9 个品质的百分比权重，合计 100；0 表示该品质尚未解锁。 */
+  weights: readonly number[];
+}
+
+/**
+ * 建木根脉 1–9 阶。每升一阶解锁下一品质，并把概率逐渐向更高品质倾斜。
+ * 第 1 阶只能出凡品；满阶时九品概率为：凡 9 / 灵 13 / 玄 17 / 地 18 / 天 17 / 仙 13 / 神 8 / 圣 4 / 道 1。
+ */
+export const ROOT_LEVELS: readonly RootLevelDef[] = [
+  { title: '枯根', weights: [100, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { title: '萌蘖', weights: [85, 15, 0, 0, 0, 0, 0, 0, 0] },
+  { title: '抽枝', weights: [72, 20, 8, 0, 0, 0, 0, 0, 0] },
+  { title: '展叶', weights: [60, 22, 13, 5, 0, 0, 0, 0, 0] },
+  { title: '华盖', weights: [50, 22, 15, 9, 4, 0, 0, 0, 0] },
+  { title: '擎天', weights: [40, 22, 16, 12, 7, 3, 0, 0, 0] },
+  { title: '通神', weights: [30, 21, 17, 14, 10, 5, 3, 0, 0] },
+  { title: '归真', weights: [20, 18, 17, 16, 13, 8, 5, 3, 0] },
+  { title: '合道', weights: [9, 13, 17, 18, 17, 13, 8, 4, 1] },
+];
+
+/** 根脉 1→2、2→3 … 8→9 的灵髓消耗。 */
+export const ROOT_UPGRADE_COSTS: readonly number[] = [8, 25, 80, 250, 700, 1800, 4500, 10000];
+
+/**
+ * 年轮是每次砍树的“掉宝机缘”：每多 1 点，本次掉宝概率就更高（4 点封顶）。
+ * 下列被动技能随根脉阶位解锁，与各品质的相对权重相互独立。
+ */
+export interface RingSkillDef {
+  level: number;
+  title: string;
+  summary: string;
+  detail: string;
+  /** 每次掉落后，至少保留 1 点年轮。 */
+  retainPoint?: boolean;
+  /** 每次掉宝额外获得的灵髓。 */
+  essenceOnDrop?: number;
+  /** 手动叩击的暴击概率加成（0.06 = +6%）。 */
+  critChanceBonus?: number;
+  /** 暴击时额外获得的年轮。 */
+  critRingBonus?: number;
+}
+
+export const RING_SKILLS: readonly RingSkillDef[] = [
+  {
+    level: 3,
+    title: '回环',
+    summary: '掉落保留 1 点',
+    detail: '每次掉宝后仍保留 1 点年轮，下一刀便有更高的机缘。',
+    retainPoint: true,
+  },
+  {
+    level: 6,
+    title: '凝髓',
+    summary: '每次掉宝灵髓 +2',
+    detail: '每次掉宝额外获得 2 点灵髓（换装或分解都有效）。',
+    essenceOnDrop: 2,
+  },
+  {
+    level: 9,
+    title: '天成',
+    summary: '暴击 +6%，暴击多 +1 年轮',
+    detail: '手动叩击的暴击概率从 18% 提升到 24%，暴击时额外多获得 1 点年轮。',
+    critChanceBonus: 0.06,
+    critRingBonus: 1,
+  },
+];
+
+export interface RingSkillEffects {
+  retainPoint: boolean;
+  essenceOnDrop: number;
+  critChanceBonus: number;
+  critRingBonus: number;
+}
+
+export function unlockedRingSkills(rootLevel: number): readonly RingSkillDef[] {
+  const level = clampRootLevel(rootLevel);
+  return RING_SKILLS.filter((skill) => level >= skill.level);
+}
+
+export function nextRingSkill(rootLevel: number): RingSkillDef | null {
+  const level = clampRootLevel(rootLevel);
+  return RING_SKILLS.find((skill) => skill.level > level) ?? null;
+}
+
+export function ringSkillEffects(rootLevel: number): RingSkillEffects {
+  return unlockedRingSkills(rootLevel).reduce<RingSkillEffects>(
+    (effects, skill) => ({
+      retainPoint: effects.retainPoint || skill.retainPoint === true,
+      essenceOnDrop: effects.essenceOnDrop + (skill.essenceOnDrop ?? 0),
+      critChanceBonus: effects.critChanceBonus + (skill.critChanceBonus ?? 0),
+      critRingBonus: effects.critRingBonus + (skill.critRingBonus ?? 0),
+    }),
+    { retainPoint: false, essenceOnDrop: 0, critChanceBonus: 0, critRingBonus: 0 },
+  );
+}
+
+export interface SlotDef {
+  glyph: string;
+  label: string;
+}
+
+export const SLOTS: readonly SlotDef[] = [
+  { glyph: '兵', label: '兵刃' },
+  { glyph: '冠', label: '冠冕' },
+  { glyph: '袍', label: '法袍' },
+  { glyph: '履', label: '云履' },
+  { glyph: '带', label: '束带' },
+  { glyph: '腕', label: '护腕' },
+  { glyph: '佩', label: '玉佩' },
+  { glyph: '环', label: '指环' },
+  { glyph: '符', label: '符箓' },
+  { glyph: '偶', label: '木偶' },
+  { glyph: '灯', label: '古灯' },
+  { glyph: '卷', label: '残卷' },
+];
+
+export const DROP_PREFIXES: readonly string[] = [
+  '青岚', '赤霄', '玄露', '素问', '长庚', '照夜', '栖云', '听松',
+  '藏锋', '饮露', '含章', '抱朴', '无妄', '太初', '重明', '归鹤',
+  '岁寒', '拾光', '守拙', '问津', '漱石', '眠月', '扶疏', '忘机',
+];
+
+export type RuneId = 'crit' | 'essence' | 'ring' | 'auto';
+export const RUNE_IDS: readonly RuneId[] = ['crit', 'essence', 'ring', 'auto'];
+
+export interface RuneDef {
+  id: RuneId;
+  glyph: string;
+  name: string;
+}
+
+export const RUNES: readonly RuneDef[] = [
+  { id: 'crit', glyph: '心', name: '灵心' },
+  { id: 'essence', glyph: '凝', name: '凝髓' },
+  { id: 'ring', glyph: '回', name: '回响' },
+  { id: 'auto', glyph: '明', name: '通明' },
+];
+
+export type BattleStatId = 'combo' | 'crit' | 'stun' | 'dodge' | 'lifesteal' | 'counter';
+export const BATTLE_STAT_IDS: readonly BattleStatId[] = ['combo', 'crit', 'stun', 'dodge', 'lifesteal', 'counter'];
+
+export interface BattleStatDef {
+  id: BattleStatId;
+  name: string;
+  glyph: string;
+  /** 每品质档（1–9 档）的百分比数值。 */
+  perTier: number;
+}
+
+/** 战斗属性，顺序与《寻道大千》的主面板一致。 */
+export const BATTLE_STATS: readonly BattleStatDef[] = [
+  { id: 'combo', name: '连击', glyph: '连', perTier: 0.0045 },
+  { id: 'crit', name: '暴击', glyph: '爆', perTier: 0.0035 },
+  { id: 'stun', name: '击晕', glyph: '晕', perTier: 0.0025 },
+  { id: 'dodge', name: '闪避', glyph: '闪', perTier: 0.003 },
+  { id: 'lifesteal', name: '吸血', glyph: '吸', perTier: 0.003 },
+  { id: 'counter', name: '反击', glyph: '反', perTier: 0.003 },
+];
+
+/** 全身上限；同名战斗属性先相加，再由 characterAttributes 统一封顶。 */
+export const BATTLE_STAT_CAPS: Readonly<Record<BattleStatId, number>> = {
+  combo: 0.75,
+  crit: 0.5,
+  stun: 0.5,
+  dodge: 0.5,
+  lifesteal: 0.5,
+  counter: 0.5,
+};
+
+export interface ItemStats {
+  attack: number;
+  hp: number;
+  defense: number;
+  agility: number;
+  combo: number;
+  crit: number;
+  stun: number;
+  dodge: number;
+  lifesteal: number;
+  counter: number;
+}
+
+export interface Item {
+  id: string;
+  slotId: number;
+  qualityIndex: number;
+  name: string;
+  /** 基础道行；器阶加成由器位 tempers 决定，不写进这里。 */
+  power: number;
+  /** 器纹：每件遗物一条，强度随品质提高。 */
+  rune: RuneId;
+  /** 基础四维与六项战斗属性；器阶加成在汇总时按器位倍率计算。 */
+  stats: ItemStats;
+  /** 护纹锁定：为 true 时掉落选择不能替换这件遗物（只能分解），也不能洗炼/重铸。 */
+  locked: boolean;
+}
+
+const RUNE_CRIT_PER_TIER = 0.01;
+const RUNE_ESSENCE_PER_TIER = 0.03;
+const RUNE_RING_PER_TIER = 0.04;
+const RUNE_AUTO_PER_TIER = 0.012;
+
+export function runeTier(qualityIndex: number): number {
+  return clampQuality(qualityIndex) + 1;
+}
+
+/** 器纹在给定品质下的原始数值（比例；显示时乘 100）。 */
+export function runeValue(id: RuneId, qualityIndex: number): number {
+  const tier = runeTier(qualityIndex);
+  switch (id) {
+    case 'crit':
+      return RUNE_CRIT_PER_TIER * tier;
+    case 'essence':
+      return RUNE_ESSENCE_PER_TIER * tier;
+    case 'ring':
+      return RUNE_RING_PER_TIER * tier;
+    case 'auto':
+      return RUNE_AUTO_PER_TIER * tier;
+    default:
+      return 0;
+  }
+}
+
+export function runeByItem(item: Item): RuneDef {
+  return RUNES.find((rune) => rune.id === item.rune) ?? RUNES[0];
+}
+
+function formatRunePercent(value: number, digits = 0): string {
+  return `${(value * 100).toFixed(digits).replace(/\.0+$/, '')}%`;
+}
+
+export function runeSummary(id: RuneId, qualityIndex: number): string {
+  const value = runeValue(id, qualityIndex);
+  switch (id) {
+    case 'crit':
+      return `手动暴击概率 +${formatRunePercent(value)}`;
+    case 'essence':
+      return `分解遗物所得灵髓 +${formatRunePercent(value)}`;
+    case 'ring':
+      return `掉宝后，${formatRunePercent(value)} 概率多留 1 点年轮`;
+    case 'auto':
+      return `自动叩木速度 +${formatRunePercent(value, 1)}`;
+    default:
+      return '';
+  }
+}
+
+export interface EquipmentEffects {
+  /** 已装备器纹与灵心共鸣提供的暴击概率加成，封顶 +36%。 */
+  critChanceBonus: number;
+  /** 已装备器纹与凝髓共鸣提供的分解灵髓加成，封顶 +125%。 */
+  essenceBonus: number;
+  /** 已装备器纹与回响共鸣在掉宝后多留 1 点年轮的概率，封顶 90%。 */
+  ringBonusChance: number;
+  /** 已装备器纹与通明共鸣提供的自动叩木提速，封顶 45%。 */
+  autoSpeedBonus: number;
+  /** 流派 · 灵心「破势」：暴击时额外获得的年轮。 */
+  critExtraRing: number;
+  /** 流派 · 凝髓「积微」：每次掉宝额外获得的灵髓。 */
+  essenceOnDropBonus: number;
+  /** 流派 · 回响「连流」：连击时额外获得的年轮。 */
+  comboExtraRing: number;
+  /** 流派 · 通明「回流」：自动砍树时返还本次桃露的概率。 */
+  autoChargeRefundChance: number;
+}
+
+/** 器纹共鸣：同一种器纹在已装备十二器里达到 3 / 6 / 9 件时的额外加成。 */
+export const RUNE_RESONANCE_THRESHOLDS = [3, 6, 9] as const;
+export const RUNE_RESONANCE_BONUSES: Readonly<Record<RuneId, readonly number[]>> = {
+  crit: [0.01, 0.02, 0.03],
+  essence: [0.06, 0.12, 0.18],
+  ring: [0.06, 0.12, 0.18],
+  auto: [0.03, 0.06, 0.09],
+};
+export const RUNE_RESONANCE_LABELS: Readonly<Record<RuneId, string>> = {
+  crit: '暴击率',
+  essence: '分解灵髓',
+  ring: '回响概率',
+  auto: '自动速度',
+};
+export const RUNE_RESONANCE_TIER_NAMES = ['一重', '二重', '三重'] as const;
+export const RUNE_SCHOOL_NAMES: Readonly<Record<RuneId, string>> = {
+  crit: '破势',
+  essence: '积微',
+  ring: '连流',
+  auto: '回流',
+};
+/** 三种器纹件数（3 / 6 / 9）对应的流派效果数值；下标 = 共鸣重数 0–3。 */
+export const RUNE_SCHOOL_VALUES: Readonly<Record<RuneId, readonly number[]>> = {
+  crit: [0, 1, 1, 2],
+  essence: [0, 1, 2, 3],
+  ring: [0, 1, 1, 2],
+  auto: [0, 0.1, 0.2, 0.3],
+};
+
+export function runeSchoolValue(id: RuneId, count: number): number {
+  const tier = runeResonanceTier(count);
+  return RUNE_SCHOOL_VALUES[id][tier] ?? 0;
+}
+
+/** 已激活的流派效果短句；未达 3 件时返回空字符串。 */
+export function runeSchoolEffectSummary(id: RuneId, count: number): string {
+  const value = runeSchoolValue(id, count);
+  if (value <= 0) return '';
+  switch (id) {
+    case 'crit':
+      return `暴击时额外得 ${value} 点年轮`;
+    case 'essence':
+      return `每次掉宝额外得 ${value} 点灵髓`;
+    case 'ring':
+      return `连击时额外得 ${value} 点年轮`;
+    case 'auto':
+      return `自动砍树返还桃露概率 ${Math.round(value * 100)}%`;
+    default:
+      return '';
+  }
+}
+
+export function runeCounts(equipped: readonly (Item | null)[]): Record<RuneId, number> {
+  const counts: Record<RuneId, number> = { crit: 0, essence: 0, ring: 0, auto: 0 };
+  for (const item of equipped) {
+    if (item) counts[item.rune] += 1;
+  }
+  return counts;
+}
+
+export function runeResonanceTier(count: number): number {
+  if (count >= 9) return 3;
+  if (count >= 6) return 2;
+  if (count >= 3) return 1;
+  return 0;
+}
+
+export function runeResonanceBonus(id: RuneId, count: number): number {
+  const tier = runeResonanceTier(count);
+  if (tier === 0) return 0;
+  return RUNE_RESONANCE_BONUSES[id][tier - 1] ?? 0;
+}
+
+export function nextRuneResonanceAt(count: number): number | null {
+  for (const threshold of RUNE_RESONANCE_THRESHOLDS) {
+    if (count < threshold) return threshold;
+  }
+  return null;
+}
+
+export function equipmentEffects(equipped: readonly (Item | null)[]): EquipmentEffects {
+  let crit = 0;
+  let essence = 0;
+  let ring = 0;
+  let auto = 0;
+  for (const item of equipped) {
+    if (!item) continue;
+    const value = runeValue(item.rune, item.qualityIndex);
+    if (item.rune === 'crit') crit += value;
+    else if (item.rune === 'essence') essence += value;
+    else if (item.rune === 'ring') ring += value;
+    else if (item.rune === 'auto') auto += value;
+  }
+  const counts = runeCounts(equipped);
+  crit += runeResonanceBonus('crit', counts.crit);
+  essence += runeResonanceBonus('essence', counts.essence);
+  ring += runeResonanceBonus('ring', counts.ring);
+  auto += runeResonanceBonus('auto', counts.auto);
+  return {
+    critChanceBonus: Math.min(0.36, crit),
+    essenceBonus: Math.min(1.25, essence),
+    ringBonusChance: Math.min(0.9, ring),
+    autoSpeedBonus: Math.min(0.45, auto),
+    critExtraRing: runeSchoolValue('crit', counts.crit),
+    essenceOnDropBonus: runeSchoolValue('essence', counts.essence),
+    comboExtraRing: runeSchoolValue('ring', counts.ring),
+    autoChargeRefundChance: runeSchoolValue('auto', counts.auto),
+  };
+}
+
+/** 器纹洗炼：按品质档位收费，结果一定不同于当前器纹。 */
+export const RUNE_REFINE_COSTS: readonly number[] = [12, 20, 32, 50, 80, 130, 210, 340, 560];
+
+export function runeRefineCost(qualityIndex: number): number {
+  return RUNE_REFINE_COSTS[clampQuality(qualityIndex)];
+}
+
+/** 定向重铸固定为随机洗炼的三倍花费（等价于三次随机洗炼的期望）。 */
+export const RUNE_REFORGE_MULTIPLIER = 3;
+
+export function runeReforgeCost(qualityIndex: number): number {
+  return runeRefineCost(qualityIndex) * RUNE_REFORGE_MULTIPLIER;
+}
+
+export function rollDifferentRune(current: RuneId, rand: () => number = Math.random): RuneId {
+  const candidates = RUNE_IDS.filter((id) => id !== current);
+  const index = Math.min(candidates.length - 1, Math.max(0, Math.floor(rand() * candidates.length)));
+  return candidates[index] ?? RUNE_IDS[0];
+}
+
+/** 掉落对比时的自动入藏判定（调试 / 自动验收路径）：空器位直接入藏；护纹锁定不替换；否则看基础道行。 */
+export function equipOutcome(current: Item | null, candidate: Item): 'new' | 'better' | 'duplicate' {
+  if (!current) return 'new';
+  if (current.locked) return 'duplicate';
+  return candidate.power > current.power ? 'better' : 'duplicate';
+}
+
+export function autoChopIntervalMs(equipped: readonly (Item | null)[]): number {
+  const speed = equipmentEffects(equipped).autoSpeedBonus;
+  return Math.max(300, Math.round(AUTO_CHOP_MS * (1 - speed)));
+}
+
+/* ---------------------------------------------------------------- 淬炼 */
+
+export const MAX_TEMPER_LEVEL = 10;
+export const TEMPER_POWER_STEP = 0.05;
+/** 器位 0→1 … 9→10 的灵髓消耗。 */
+export const TEMPER_COSTS: readonly number[] = [4, 6, 10, 15, 23, 36, 56, 86, 133, 207];
+
+export function clampTemperLevel(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(MAX_TEMPER_LEVEL, Math.max(0, Math.trunc(value)));
+}
+
+export function temperCost(level: number): number | null {
+  const current = clampTemperLevel(level);
+  if (current >= MAX_TEMPER_LEVEL) return null;
+  return TEMPER_COSTS[current];
+}
+
+export function effectiveItemPower(item: Item, temperLevel = 0): number {
+  const level = clampTemperLevel(temperLevel);
+  return Math.round(item.power * (1 + TEMPER_POWER_STEP * level));
+}
+
+/* ---------------------------------------------------------------- 基础属性与战斗属性 */
+
+/**
+ * 每个器位的基础四维偏向。品质只通过 power 影响数值；同一件遗物再乘一个 ±10% 的浮动。
+ * 数值刻意让整套装备（1200 左右道行）落在：攻击约 700+、生命约 6000+、防御约 300、敏捷约 400 的量级。
+ */
+const SLOT_ATTRIBUTE_WEIGHTS: readonly { attack: number; hp: number; defense: number; agility: number }[] = [
+  { attack: 1.3, hp: 3.2, defense: 0.12, agility: 0.35 },
+  { attack: 0.45, hp: 6.5, defense: 0.3, agility: 0.25 },
+  { attack: 0.35, hp: 7.5, defense: 0.4, agility: 0.18 },
+  { attack: 0.3, hp: 4.5, defense: 0.18, agility: 0.95 },
+  { attack: 0.45, hp: 5.5, defense: 0.45, agility: 0.28 },
+  { attack: 0.85, hp: 3.8, defense: 0.35, agility: 0.32 },
+  { attack: 0.42, hp: 5.8, defense: 0.25, agility: 0.3 },
+  { attack: 1.05, hp: 3.2, defense: 0.15, agility: 0.55 },
+  { attack: 0.72, hp: 4.2, defense: 0.22, agility: 0.62 },
+  { attack: 0.58, hp: 5.4, defense: 0.28, agility: 0.25 },
+  { attack: 0.35, hp: 6.6, defense: 0.38, agility: 0.2 },
+  { attack: 0.78, hp: 4, defense: 0.18, agility: 0.7 },
+];
+
+export function emptyItemStats(): ItemStats {
+  return { attack: 0, hp: 0, defense: 0, agility: 0, combo: 0, crit: 0, stun: 0, dodge: 0, lifesteal: 0, counter: 0 };
+}
+
+/** 角色不穿遗物也有的底子；避免开局属性全是 0，也是祟试能开局的基础。 */
+export const BASE_ATTRIBUTES: Readonly<ItemStats> = {
+  attack: 16,
+  hp: 150,
+  defense: 5,
+  agility: 8,
+  combo: 0,
+  crit: 0,
+  stun: 0,
+  dodge: 0,
+  lifesteal: 0,
+  counter: 0,
+};
+
+function roundRate(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
+/** 战斗属性显示：默认一位小数，整百分比不带 .0。 */
+export function formatRatePercent(value: number, digits = 1): string {
+  return `${(value * 100).toFixed(digits).replace(/\.0+$/, '')}%`;
+}
+
+/** 新遗物属性：四维按器位权重从道行展开；六项战斗属性随机取两项不重复。 */
+export function makeItemStats(
+  rand: () => number,
+  slotId: number,
+  qualityIndex: number,
+  power: number,
+): ItemStats {
+  const weights = SLOT_ATTRIBUTE_WEIGHTS[slotId] ?? SLOT_ATTRIBUTE_WEIGHTS[0];
+  const spread = 0.9 + rand() * 0.2;
+  const stats = emptyItemStats();
+  stats.attack = Math.max(1, Math.round(power * weights.attack * spread));
+  stats.hp = Math.max(1, Math.round(power * weights.hp * spread));
+  stats.defense = Math.max(1, Math.round(power * weights.defense * spread));
+  stats.agility = Math.max(1, Math.round(power * weights.agility * spread));
+
+  const count = BATTLE_STATS.length;
+  const first = Math.min(count - 1, Math.floor(rand() * count));
+  const second = (first + 1 + Math.min(count - 2, Math.floor(rand() * (count - 1)))) % count;
+  const tier = clampQuality(qualityIndex) + 1;
+  for (const index of [first, second]) {
+    const def = BATTLE_STATS[index];
+    stats[def.id] = roundRate(def.perTier * tier * (0.85 + rand() * 0.3));
+  }
+  return stats;
+}
+
+/** 器阶对属性的加成与道行相同：每阶 +5%，四维取整、概率保留四位小数。 */
+export function effectiveItemStats(item: Item, temperLevel = 0): ItemStats {
+  const mult = 1 + TEMPER_POWER_STEP * clampTemperLevel(temperLevel);
+  const stats = item.stats;
+  return {
+    attack: Math.round(stats.attack * mult),
+    hp: Math.round(stats.hp * mult),
+    defense: Math.round(stats.defense * mult),
+    agility: Math.round(stats.agility * mult),
+    combo: roundRate(stats.combo * mult),
+    crit: roundRate(stats.crit * mult),
+    stun: roundRate(stats.stun * mult),
+    dodge: roundRate(stats.dodge * mult),
+    lifesteal: roundRate(stats.lifesteal * mult),
+    counter: roundRate(stats.counter * mult),
+  };
+}
+
+/** 角色总属性：境界基础加成 + 已装备十二器有效属性；六项战斗属性逐项封顶。 */
+export function characterAttributes(
+  equipped: readonly (Item | null)[],
+  tempers: readonly number[] = [],
+  realmLevel = 0,
+): ItemStats {
+  const realmBonus = realmStatBonus(realmLevel);
+  const total: ItemStats = {
+    ...BASE_ATTRIBUTES,
+    attack: BASE_ATTRIBUTES.attack + realmBonus.attack,
+    hp: BASE_ATTRIBUTES.hp + realmBonus.hp,
+    defense: BASE_ATTRIBUTES.defense + realmBonus.defense,
+    agility: BASE_ATTRIBUTES.agility + realmBonus.agility,
+  };
+  for (let i = 0; i < equipped.length; i += 1) {
+    const item = equipped[i];
+    if (!item) continue;
+    const stats = effectiveItemStats(item, tempers[i] ?? 0);
+    total.attack += stats.attack;
+    total.hp += stats.hp;
+    total.defense += stats.defense;
+    total.agility += stats.agility;
+    total.combo += stats.combo;
+    total.crit += stats.crit;
+    total.stun += stats.stun;
+    total.dodge += stats.dodge;
+    total.lifesteal += stats.lifesteal;
+    total.counter += stats.counter;
+  }
+  for (const def of BATTLE_STATS) {
+    total[def.id] = roundRate(Math.min(BATTLE_STAT_CAPS[def.id], total[def.id]));
+  }
+  return total;
+}
+
+/** 手叩暴击的最终概率：基础 18% + 九阶天成 + 器纹·灵心 + 器纹装备暴击。祟试里沿用同一口径。 */
+export function totalCritChance(
+  rootLevel: number,
+  equipped: readonly (Item | null)[],
+  attributes: ItemStats,
+): number {
+  return Math.min(
+    1,
+    MANUAL_CRIT_CHANCE +
+      ringSkillEffects(rootLevel).critChanceBonus +
+      equipmentEffects(equipped).critChanceBonus +
+      attributes.crit,
+  );
+}
+
+/* ---------------------------------------------------------------- 祟试（自动战斗最小闭环） */
+
+export const TRIAL_CRIT_MULTIPLIER = 1.6;
+export const TRIAL_MAX_TURNS = 60;
+
+export type TrialActor = 'player' | 'enemy';
+export type TrialEventKind = 'attack' | 'combo' | 'counter' | 'dodge' | 'stunned' | 'phase';
+
+export interface TrialUnit {
+  name: string;
+  title: string;
+  glyph: string;
+  color: string;
+  stats: ItemStats;
+}
+
+export interface TrialEvent {
+  round: number;
+  source: TrialActor;
+  target: TrialActor;
+  kind: TrialEventKind;
+  text: string;
+  damage: number;
+  crit: boolean;
+  heal: number;
+  targetStunned: boolean;
+  hpPlayer: number;
+  hpEnemy: number;
+}
+
+export interface TrialResult {
+  victory: boolean;
+  timedOut: boolean;
+  rounds: number;
+  events: TrialEvent[];
+  playerHp: number;
+  enemyHp: number;
+  playerMaxHp: number;
+  enemyMaxHp: number;
+}
+
+export interface TrialFloorDef {
+  enemy: TrialUnit;
+  reward: number;
+  hint: string;
+  /** 终局 Boss 的两阶段机制；普通楼层没有。 */
+  boss?: TrialBossDef;
+}
+
+export interface TrialBossDef {
+  name: string;
+  /** 血量首次压到该比例以下时进入狂祟。 */
+  enrageAt: number;
+  enrageAttackMultiplier: number;
+  enrageLifestealBonus: number;
+  /** 每若干次敌方出手，下一次主动攻击变为重击。 */
+  heavyEvery: number;
+  heavyMultiplier: number;
+  enrageText: string;
+}
+
+function trialStats(values: Partial<ItemStats>): ItemStats {
+  return { ...emptyItemStats(), ...values };
+}
+
+/**
+ * 祟试十层：前几层给只有基础四维的新手；中段开始出现闪避/反击/击晕/吸血；
+ * 数值按当前装备成长曲线手调，层数越深越需要暴击、连击、吸血与器阶的综合练度。
+ * 第十层镇祟王是终局：半血进入狂祟，且每三次出手蓄一次祟爆重击。
+ */
+export const TRIAL_FLOORS: readonly TrialFloorDef[] = [
+  {
+    reward: 30,
+    hint: '最浅的一层，听得到嫩芽被啃的声音。',
+    enemy: {
+      name: '窃叶魇', title: '偷嚼嫩芽的小祟', glyph: '魇', color: '#86A98A',
+      stats: trialStats({ hp: 180, attack: 14, defense: 2, agility: 4, crit: 0.04 }),
+    },
+  },
+  {
+    reward: 60,
+    hint: '旧铜环总会滚去同一个角落，它记得路。',
+    enemy: {
+      name: '衔环鸦', title: '衔走旧铜环的孤鸦', glyph: '鸦', color: '#9E8FC2',
+      stats: trialStats({ hp: 440, attack: 32, defense: 12, agility: 18, combo: 0.15, dodge: 0.1 }),
+    },
+  },
+  {
+    reward: 110,
+    hint: '青苔披在身上，也披在它护着的那一层阶梯上。',
+    enemy: {
+      name: '苔衣魈', title: '披青苔的守阶小妖', glyph: '魈', color: '#78A78B',
+      stats: trialStats({ hp: 980, attack: 68, defense: 38, agility: 16, counter: 0.2 }),
+    },
+  },
+  {
+    reward: 200,
+    hint: '塔里的灯影被它借去了一半。',
+    enemy: {
+      name: '照影狐', title: '借灯影惑人的狐狸', glyph: '狐', color: '#DEA259',
+      stats: trialStats({ hp: 1900, attack: 135, defense: 72, agility: 84, dodge: 0.2, crit: 0.12, combo: 0.15 }),
+    },
+  },
+  {
+    reward: 360,
+    hint: '旧炉灰里爬出来的重祟，连步子都带着火星。',
+    enemy: {
+      name: '铜炉祟', title: '从旧炉灰里爬出的重祟', glyph: '炉', color: '#C28B57',
+      stats: trialStats({ hp: 3900, attack: 250, defense: 190, agility: 40, counter: 0.25, stun: 0.15 }),
+    },
+  },
+  {
+    reward: 600,
+    hint: '它没有脸，却总能认出你的步法。',
+    enemy: {
+      name: '无面客', title: '借披风走动的无面客', glyph: '客', color: '#B7A38A',
+      stats: trialStats({ hp: 7600, attack: 440, defense: 320, agility: 170, combo: 0.3, crit: 0.15 }),
+    },
+  },
+  {
+    reward: 1000,
+    hint: '翅膀掠过时，只留下比夜更快的风声。',
+    enemy: {
+      name: '夜行枭', title: '夜色里只剩翅声的枭', glyph: '枭', color: '#8C9BC4',
+      stats: trialStats({ hp: 13500, attack: 760, defense: 560, agility: 420, dodge: 0.25, combo: 0.25 }),
+    },
+  },
+  {
+    reward: 1600,
+    hint: '它蹲在塔影里，吞掉了半轮月亮。',
+    enemy: {
+      name: '蚀月蟾', title: '吞月光的老蟾', glyph: '蟾', color: '#7EAA9B',
+      stats: trialStats({ hp: 23000, attack: 1280, defense: 920, agility: 230, lifesteal: 0.2, counter: 0.25, stun: 0.2 }),
+    },
+  },
+  {
+    reward: 2600,
+    hint: '镇祟塔顶，一团没有面目的旧影，等着看谁来写它的名字。',
+    enemy: {
+      name: '无相主', title: '塔顶没有面目的旧影', glyph: '相', color: '#D2A34C',
+      stats: trialStats({
+        hp: 35000, attack: 2000, defense: 1250, agility: 560,
+        combo: 0.35, crit: 0.18, stun: 0.17, lifesteal: 0.12, counter: 0.17, dodge: 0.1,
+      }),
+    },
+  },
+  {
+    reward: 5200,
+    hint: '塔顶王座上的旧祟睁开双目。它身后是未散的万祟，面前只剩你与这一战。',
+    boss: {
+      name: '镇祟王',
+      enrageAt: 0.5,
+      enrageAttackMultiplier: 1.3,
+      enrageLifestealBonus: 0.1,
+      heavyEvery: 3,
+      heavyMultiplier: 1.5,
+      enrageText: '镇祟王仰天厉啸，王袍鼓荡——狂祟！攻击与吸血大涨',
+    },
+    enemy: {
+      name: '镇祟王', title: '盘踞塔顶的万祟之主', glyph: '王', color: '#D88A62',
+      stats: trialStats({
+        hp: 48000, attack: 2300, defense: 1350, agility: 580,
+        combo: 0.35, crit: 0.16, stun: 0.15, lifesteal: 0.12, counter: 0.18, dodge: 0.08,
+      }),
+    },
+  },
+];
+
+/** 祟试层间三选一：只在本次祟途临时生效的小祝福，关闭/重开祟试或重试即清空。 */
+export type TrialBoonId = 'edge' | 'guard' | 'wind';
+export interface TrialBoonDef {
+  id: TrialBoonId;
+  glyph: string;
+  name: string;
+  title: string;
+  desc: string;
+  attackPct: number;
+  hpPct: number;
+  defensePct: number;
+  agilityPct: number;
+  crit: number;
+  combo: number;
+  counter: number;
+  lifesteal: number;
+}
+export const TRIAL_BOONS: readonly TrialBoonDef[] = [
+  { id: 'edge', glyph: '锋', name: '破锋签', title: '攻势', desc: '攻击 +12% · 暴击 +6%', attackPct: 0.12, hpPct: 0, defensePct: 0, agilityPct: 0, crit: 0.06, combo: 0, counter: 0, lifesteal: 0 },
+  { id: 'guard', glyph: '岳', name: '镇岳签', title: '守势', desc: '生命 +18% · 防御 +15% · 反击 +6%', attackPct: 0, hpPct: 0.18, defensePct: 0.15, agilityPct: 0, crit: 0, combo: 0, counter: 0.06, lifesteal: 0 },
+  { id: 'wind', glyph: '云', name: '流云签', title: '机变', desc: '敏捷 +15% · 连击 +8% · 吸血 +5%', attackPct: 0, hpPct: 0, defensePct: 0, agilityPct: 0.15, crit: 0, combo: 0.08, counter: 0, lifesteal: 0.05 },
+];
+
+export function trialBoonById(id: string): TrialBoonDef | undefined {
+  return TRIAL_BOONS.find((boon) => boon.id === id);
+}
+
+/** 叠加本趟已选的全部吉签（同名可叠），返回新的 TrialUnit，不改动传入对象。 */
+export function applyTrialBoons(unit: TrialUnit, boonIds: readonly TrialBoonId[]): TrialUnit {
+  let attackPct = 0;
+  let hpPct = 0;
+  let defensePct = 0;
+  let agilityPct = 0;
+  let crit = 0;
+  let combo = 0;
+  let counter = 0;
+  let lifesteal = 0;
+  for (const id of boonIds) {
+    const boon = trialBoonById(id);
+    if (!boon) continue;
+    attackPct += boon.attackPct;
+    hpPct += boon.hpPct;
+    defensePct += boon.defensePct;
+    agilityPct += boon.agilityPct;
+    crit += boon.crit;
+    combo += boon.combo;
+    counter += boon.counter;
+    lifesteal += boon.lifesteal;
+  }
+  const stats: ItemStats = {
+    ...unit.stats,
+    attack: Math.round(unit.stats.attack * (1 + attackPct)),
+    hp: Math.round(unit.stats.hp * (1 + hpPct)),
+    defense: Math.round(unit.stats.defense * (1 + defensePct)),
+    agility: Math.round(unit.stats.agility * (1 + agilityPct)),
+    crit: Math.min(BATTLE_STAT_CAPS.crit, unit.stats.crit + crit),
+    combo: Math.min(BATTLE_STAT_CAPS.combo, unit.stats.combo + combo),
+    counter: Math.min(BATTLE_STAT_CAPS.counter, unit.stats.counter + counter),
+    lifesteal: Math.min(BATTLE_STAT_CAPS.lifesteal, unit.stats.lifesteal + lifesteal),
+  };
+  return { ...unit, stats };
+}
+
+export function playerTrialUnit(
+  equipped: readonly (Item | null)[],
+  tempers: readonly number[],
+  rootLevel: number,
+  realmLevel = 0,
+): TrialUnit {
+  const attributes = characterAttributes(equipped, tempers, realmLevel);
+  return {
+    name: '灵猿小妖',
+    title: '无名',
+    glyph: '灵',
+    color: '#E8C982',
+    stats: { ...attributes, crit: totalCritChance(rootLevel, equipped, attributes) },
+  };
+}
+
+/**
+ * 纯函数自动战斗。面板与存档都不在这里改。
+ * 敏捷高者先手；攻击→（命中后）反击/连击（各最多一次）；防御按 1000/(1000+防御) 减伤；
+ * 暴击 ×1.6；吸血按实际造成伤害回复；击晕使目标下一回合停手；闪避整次攻击无效。
+ */
+export function simulateTrial(
+  player: TrialUnit,
+  enemy: TrialUnit,
+  rand: () => number = Math.random,
+  boss?: TrialBossDef,
+): TrialResult {
+  const p: ItemStats = { ...player.stats };
+  const e: ItemStats = { ...enemy.stats };
+  const playerMaxHp = Math.max(1, Math.round(p.hp));
+  const enemyMaxHp = Math.max(1, Math.round(e.hp));
+  let playerHp = playerMaxHp;
+  let enemyHp = enemyMaxHp;
+  const events: TrialEvent[] = [];
+  const stunned: Record<TrialActor, boolean> = { player: false, enemy: false };
+  let turns = 0;
+  let enemyTurns = 0;
+  let bossEnraged = false;
+
+  const other = (who: TrialActor): TrialActor => (who === 'player' ? 'enemy' : 'player');
+  const statOf = (who: TrialActor): ItemStats => (who === 'player' ? p : e);
+  const nameOf = (who: TrialActor): string => (who === 'player' ? player.name : enemy.name);
+  const currentRound = (): number => Math.floor(turns / 2) + 1;
+  const push = (
+    source: TrialActor,
+    target: TrialActor,
+    kind: TrialEventKind,
+    damage: number,
+    crit: boolean,
+    heal: number,
+    targetStunned: boolean,
+    text: string,
+  ): void => {
+    events.push({
+      round: currentRound(),
+      source,
+      target,
+      kind,
+      text,
+      damage,
+      crit,
+      heal,
+      targetStunned,
+      hpPlayer: playerHp,
+      hpEnemy: enemyHp,
+    });
+  };
+
+  const rawDamage = (attack: number, defense: number): number =>
+    Math.max(1, Math.round((Math.max(0, attack) * 1000) / (1000 + Math.max(0, defense))));
+
+  /** 返回是否命中（闪避时 false）。 */
+  const dealHit = (source: TrialActor, kind: 'attack' | 'combo' | 'counter', heavy = false, powerMultiplier = 1): boolean => {
+    const target = other(source);
+    const attacker = statOf(source);
+    const defender = statOf(target);
+    const dodgeChance = Math.min(0.8, Math.max(0, defender.dodge));
+    if (dodgeChance > 0 && rand() < dodgeChance) {
+      push(source, target, 'dodge', 0, false, 0, false, `${nameOf(source)}出手，${nameOf(target)}闪开了`);
+      return false;
+    }
+    let damage = rawDamage(attacker.attack, defender.defense);
+    if (powerMultiplier !== 1) damage = Math.round(damage * powerMultiplier);
+    const crit = kind !== 'counter' && attacker.crit > 0 && rand() < Math.min(1, attacker.crit);
+    if (crit) damage = Math.round(damage * TRIAL_CRIT_MULTIPLIER);
+    const targetBefore = target === 'player' ? playerHp : enemyHp;
+    const actualDamage = Math.min(targetBefore, damage);
+    if (target === 'player') playerHp = Math.max(0, playerHp - actualDamage);
+    else enemyHp = Math.max(0, enemyHp - actualDamage);
+
+    let heal = 0;
+    const lifesteal = Math.min(0.8, Math.max(0, attacker.lifesteal));
+    if (actualDamage > 0 && lifesteal > 0) {
+      const sourceHp = source === 'player' ? playerHp : enemyHp;
+      const sourceMax = source === 'player' ? playerMaxHp : enemyMaxHp;
+      heal = Math.min(sourceMax - sourceHp, Math.round(actualDamage * lifesteal));
+      if (heal > 0) {
+        if (source === 'player') playerHp += heal;
+        else enemyHp += heal;
+      }
+    }
+
+    const targetAfter = target === 'player' ? playerHp : enemyHp;
+    let targetStunned = false;
+    const stunChance = Math.min(0.8, Math.max(0, attacker.stun));
+    if (targetAfter > 0 && !stunned[target] && stunChance > 0 && rand() < stunChance) {
+      stunned[target] = true;
+      targetStunned = true;
+    }
+
+    let text: string;
+    if (kind === 'combo') text = `连击！${nameOf(source)}再击，${nameOf(target)}受到 ${damage} 点伤害`;
+    else if (kind === 'counter') text = `${nameOf(source)}反击，${nameOf(target)}受到 ${damage} 点伤害`;
+    else text = crit
+      ? `${nameOf(source)}暴击！${nameOf(target)}受到 ${damage} 点伤害`
+      : `${nameOf(source)}出手，${nameOf(target)}受到 ${damage} 点伤害`;
+    if (heavy) text = `祟爆！${nameOf(source)}蓄力重击，${nameOf(target)}受到 ${damage} 点伤害${crit ? '（暴击）' : ''}`;
+    if (targetStunned) text += '，击晕！';
+    if (heal > 0) text += `，吸血 +${heal}`;
+    push(source, target, kind, damage, crit, heal, targetStunned, text);
+    return true;
+  };
+
+  const takeTurn = (who: TrialActor): void => {
+    const target = other(who);
+    const attacker = statOf(who);
+    const defender = statOf(target);
+    if (who === 'enemy') enemyTurns += 1;
+    const heavy = who === 'enemy' && Boolean(boss) && enemyTurns % (boss?.heavyEvery ?? 3) === 0;
+    const mainLanded = dealHit(who, 'attack', heavy, heavy ? (boss?.heavyMultiplier ?? 1) : 1);
+    const targetAliveAfterMain = (target === 'player' ? playerHp : enemyHp) > 0;
+
+    if (mainLanded && targetAliveAfterMain) {
+      const counterChance = Math.min(0.8, Math.max(0, defender.counter));
+      if (counterChance > 0 && rand() < counterChance) dealHit(target, 'counter');
+    }
+
+    const targetAlive = (target === 'player' ? playerHp : enemyHp) > 0;
+    if (mainLanded && targetAlive) {
+      const comboChance = Math.min(0.8, Math.max(0, attacker.combo));
+      if (comboChance > 0 && rand() < comboChance) dealHit(who, 'combo');
+    }
+
+  };
+
+  const checkBossEnrage = (): void => {
+    if (!boss || bossEnraged || enemyHp <= 0 || playerHp <= 0) return;
+    if (enemyHp > enemyMaxHp * boss.enrageAt) return;
+    bossEnraged = true;
+    e.attack = Math.round(e.attack * boss.enrageAttackMultiplier);
+    e.lifesteal = Math.min(0.8, e.lifesteal + boss.enrageLifestealBonus);
+    // phase 事件的 damage 暂存狂祟后的攻击面板数值，供 HUD 同步敌方攻击显示。
+    push('enemy', 'enemy', 'phase', e.attack, false, 0, false, boss.enrageText);
+  };
+
+  let turn: TrialActor = p.agility >= e.agility ? 'player' : 'enemy';
+  while (turns < TRIAL_MAX_TURNS && playerHp > 0 && enemyHp > 0) {
+    if (stunned[turn]) {
+      stunned[turn] = false;
+      push(turn, turn, 'stunned', 0, false, 0, false, `${nameOf(turn)}被震住了，这一回合无法出手`);
+    } else {
+      takeTurn(turn);
+    }
+    turns += 1;
+    checkBossEnrage();
+    if (playerHp <= 0 || enemyHp <= 0) break;
+    turn = other(turn);
+  }
+
+  const timedOut = playerHp > 0 && enemyHp > 0;
+  return {
+    victory: enemyHp <= 0 && playerHp > 0,
+    timedOut,
+    rounds: events.length > 0 ? events[events.length - 1].round : 1,
+    events,
+    playerHp,
+    enemyHp,
+    playerMaxHp,
+    enemyMaxHp,
+  };
+}
+
+function fnvHash(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function normalizeItemStats(value: unknown, fallback: () => ItemStats): ItemStats {
+  if (!isRecord(value)) return fallback();
+  const readNonNegative = (key: keyof ItemStats): number | null => {
+    const raw = value[key];
+    return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null;
+  };
+  const attack = readNonNegative('attack');
+  const hp = readNonNegative('hp');
+  const defense = readNonNegative('defense');
+  const agility = readNonNegative('agility');
+  const combo = readNonNegative('combo');
+  const crit = readNonNegative('crit');
+  const stun = readNonNegative('stun');
+  const dodge = readNonNegative('dodge');
+  const lifesteal = readNonNegative('lifesteal');
+  const counter = readNonNegative('counter');
+  if (
+    attack === null || hp === null || defense === null || agility === null ||
+    combo === null || crit === null || stun === null || dodge === null ||
+    lifesteal === null || counter === null
+  ) {
+    return fallback();
+  }
+  return {
+    attack: Math.round(attack),
+    hp: Math.round(hp),
+    defense: Math.round(defense),
+    agility: Math.round(agility),
+    combo: roundRate(Math.min(1, combo)),
+    crit: roundRate(Math.min(1, crit)),
+    stun: roundRate(Math.min(1, stun)),
+    dodge: roundRate(Math.min(1, dodge)),
+    lifesteal: roundRate(Math.min(1, lifesteal)),
+    counter: roundRate(Math.min(1, counter)),
+  };
+}
+
+export interface GameState {
+  version: 6;
+  equipped: (Item | null)[];
+  /** 十二器器位的淬炼阶位（0–10）；随器位永久保留，换装不丢。 */
+  tempers: number[];
+  ringProgress: number;
+  essence: number;
+  chops: number;
+  drops: number;
+  /** 建木根脉阶位，1–9。决定可掉落的最高品质与各品质概率。 */
+  rootLevel: number;
+  /** 角色境界下标，0 = 引气 … 8 = 真仙；由修为渡劫提升。 */
+  realmLevel: number;
+  /** 当前境界已积累的修为（封顶在当前境界的 requiredCultivation）。 */
+  cultivation: number;
+  /** 剩余砍树次数（桃露）；每次砍树消耗 1。 */
+  chopCharges: number;
+  /** 上一次桃露自然回气的记账时间（Unix 毫秒）；满额时暂停计时。 */
+  chopChargeAt: number;
+  /** 已领取每日晨露的本地日期 YYYY-MM-DD；空串表示这个新档还没领过。 */
+  dailyDewDate: string;
+  /** 每日修行的本地日期；跨日后计数器与领取标记清空。 */
+  dailyDate: string;
+  dailyChops: number;
+  dailyLootActions: number;
+  dailyUpgrades: number;
+  dailyTrialWins: number;
+  /** 位掩码：第 i 位为 1 表示 DAILY_TASKS[i] 今天已经领过奖励。 */
+  dailyClaimedMask: number;
+  /** 祟试已经通过的最低层数（0 = 尚未开张，1 = 第一层已过，…，10 = 十层皆净 / 镇祟塔圆满）。 */
+  towerCleared: number;
+  /** 藏器匣：替换下来的旧遗物自动收入这里（最多 STASH_CAPACITY 件）。 */
+  stash: Item[];
+  /** 三套换装预设：保存整套十二器与器位器阶；null 表示空预设。 */
+  gearPresets: (GearPresetSnapshot | null)[];
+  autoChop: boolean;
+  soundOn: boolean;
+}
+
+export const STASH_CAPACITY = 24;
+export const GEAR_PRESET_COUNT = 3;
+export const GEAR_PRESET_NAMES = ['甲', '乙', '丙'] as const;
+/** 一套换装预设的快照（与当前 equipped / tempers 独立，可整体交换）。 */
+export interface GearPresetSnapshot {
+  equipped: (Item | null)[];
+  tempers: number[];
+}
+
+export const SAVE_KEY = 'jianmu-save-v6';
+/** 已撤回的木灵版本 v7：只用于一次性把其进度迁回 v6，不再写入。 */
+const ROLLBACK_SAVE_KEY = 'jianmu-save-v7';
+/** v7 撤回时用于退还已喂木灵的灵髓：1→2 … 9→10。仅迁移用，不属于当前玩法。 */
+const ROLLBACK_FEED_COSTS = [120, 220, 380, 600, 900, 1350, 1900, 2600, 3500] as const;
+const LEGACY_SAVE_KEYS = [
+  'jianmu-save-v5', 'jianmu-save-v4', 'jianmu-save-v3', 'jianmu-save-v2', 'jianmu-m0-save-v1',
+] as const;
+export const BASE_POWER = 12;
+export const RING_NEED = 4;
+/** 每刀的基础掉宝概率；年轮每多 1 点再加 7.5%，4 点封顶时为 36%。 */
+export const DROP_CHANCE_BASE = 0.06;
+export const DROP_CHANCE_PER_RING = 0.075;
+export function dropChanceForRing(ringProgress: number): number {
+  const ring = Math.min(RING_NEED, Math.max(0, ringProgress));
+  return Math.min(1, DROP_CHANCE_BASE + ring * DROP_CHANCE_PER_RING);
+}
+/** 桃露（砍树次数）：自然回气、每日晨露与各种奖励共用这个上限。 */
+export const CHOP_CHARGE_CAP = 30;
+export const CHOP_CHARGE_INITIAL = 15;
+/** 每 3 分钟自然回气 1 次；离线时间也会结算。 */
+export const CHOP_CHARGE_INTERVAL_MS = 3 * 60 * 1000;
+export const DAILY_DEW_CHARGES = 10;
+export const TRIAL_FIRST_CLEAR_CHOP_CHARGES = 3;
+export const ROOT_UPGRADE_CHOP_CHARGES = 3;
+/** 打坐凝露：用灵髓换砍树次数（不涉及任何现实货币）。 */
+export const CHARGE_EXCHANGE_COST = 24;
+export const CHARGE_EXCHANGE_AMOUNT = 3;
+/** 每日修行（日课）：按本地日历日重置，进度与领取记录存在 GameState 的 daily* 字段。 */
+export type DailyTaskMetric = 'dailyChops' | 'dailyLootActions' | 'dailyUpgrades' | 'dailyTrialWins';
+export interface DailyTaskDef {
+  id: number;
+  glyph: string;
+  title: string;
+  desc: string;
+  metric: DailyTaskMetric;
+  target: number;
+  rewardCharges: number;
+  rewardEssence: number;
+}
+export const DAILY_TASKS: readonly DailyTaskDef[] = [
+  {
+    id: 0,
+    glyph: '斧',
+    title: '挥斧',
+    desc: '今日砍树 5 次',
+    metric: 'dailyChops',
+    target: 5,
+    rewardCharges: 2,
+    rewardEssence: 8,
+  },
+  {
+    id: 1,
+    glyph: '器',
+    title: '择器',
+    desc: '今日替换或分解 2 件遗物',
+    metric: 'dailyLootActions',
+    target: 2,
+    rewardCharges: 1,
+    rewardEssence: 15,
+  },
+  {
+    id: 2,
+    glyph: '炼',
+    title: '精进',
+    desc: '今日淬炼、洗炼或定向重铸 1 次',
+    metric: 'dailyUpgrades',
+    target: 1,
+    rewardCharges: 1,
+    rewardEssence: 20,
+  },
+  {
+    id: 3,
+    glyph: '祟',
+    title: '试炼',
+    desc: '今日在祟试中获胜 1 次',
+    metric: 'dailyTrialWins',
+    target: 1,
+    rewardCharges: 3,
+    rewardEssence: 20,
+  },
+];
+/** 境界与渡劫首版：角色自身修炼线，独立于建木根脉（根脉管树形 / 品质 / 年轮技）。 */
+export interface RealmDef {
+  id: number;
+  name: string;
+  title: string;
+  /** 从本境界渡劫到下一境界所需修为；最终境界为 null。 */
+  requiredCultivation: number | null;
+  /** 首次踏入本境界时永久增加的基础四维与道行（按境界逐级累加）。 */
+  attack: number;
+  hp: number;
+  defense: number;
+  agility: number;
+  power: number;
+  /** 渡劫踏入本境界时的一次性馈赠。 */
+  rewardEssence: number;
+  rewardCharges: number;
+}
+export const REALMS: readonly RealmDef[] = [
+  { id: 0, name: '引气', title: '初闻玄息', requiredCultivation: 30, attack: 0, hp: 0, defense: 0, agility: 0, power: 0, rewardEssence: 0, rewardCharges: 0 },
+  { id: 1, name: '筑基', title: '道基初成', requiredCultivation: 90, attack: 4, hp: 40, defense: 2, agility: 2, power: 24, rewardEssence: 20, rewardCharges: 3 },
+  { id: 2, name: '结丹', title: '气结成丹', requiredCultivation: 220, attack: 6, hp: 60, defense: 3, agility: 3, power: 40, rewardEssence: 35, rewardCharges: 3 },
+  { id: 3, name: '元婴', title: '丹破婴生', requiredCultivation: 480, attack: 9, hp: 90, defense: 4, agility: 4, power: 60, rewardEssence: 60, rewardCharges: 3 },
+  { id: 4, name: '化神', title: '神游太虚', requiredCultivation: 900, attack: 12, hp: 130, defense: 6, agility: 5, power: 90, rewardEssence: 100, rewardCharges: 3 },
+  { id: 5, name: '炼虚', title: '炼神返虚', requiredCultivation: 1600, attack: 16, hp: 180, defense: 8, agility: 6, power: 125, rewardEssence: 150, rewardCharges: 3 },
+  { id: 6, name: '合体', title: '形神合一', requiredCultivation: 2800, attack: 20, hp: 240, defense: 10, agility: 8, power: 165, rewardEssence: 220, rewardCharges: 3 },
+  { id: 7, name: '大乘', title: '万法将圆', requiredCultivation: 4800, attack: 26, hp: 320, defense: 13, agility: 10, power: 220, rewardEssence: 320, rewardCharges: 3 },
+  { id: 8, name: '真仙', title: '脱凡入仙', requiredCultivation: null, attack: 40, hp: 500, defense: 18, agility: 15, power: 320, rewardEssence: 500, rewardCharges: 5 },
+];
+/** 砍树、掉宝与祟试胜利分别给修为；修为达到当前境界门槛后可渡劫。 */
+export const CULTIVATION_PER_CHOP = 1;
+export function dropCultivationGain(qualityIndex: number): number {
+  const tier = Math.min(QUALITIES.length - 1, Math.max(0, Math.trunc(qualityIndex)));
+  return 2 + tier;
+}
+export function trialCultivationGain(floorNumber: number): number {
+  return 6 + Math.max(1, Math.trunc(floorNumber)) * 2;
+}
+export const MANUAL_CRIT_CHANCE = 0.18;
+export const AUTO_CHOP_MS = 600;
+
+const QUALITY_POWER_BASE = 10;
+const QUALITY_POWER_STEP = 1.8;
+const SAVE_VERSION = 6 as const;
+
+export function createInitialState(): GameState {
+  return {
+    version: SAVE_VERSION,
+    equipped: Array.from({ length: SLOTS.length }, () => null),
+    tempers: Array.from({ length: SLOTS.length }, () => 0),
+    ringProgress: 0,
+    essence: 0,
+    chops: 0,
+    drops: 0,
+    rootLevel: 1,
+    realmLevel: 0,
+    cultivation: 0,
+    chopCharges: CHOP_CHARGE_INITIAL,
+    chopChargeAt: Date.now(),
+    dailyDewDate: '',
+    dailyDate: localDateKey(),
+    dailyChops: 0,
+    dailyLootActions: 0,
+    dailyUpgrades: 0,
+    dailyTrialWins: 0,
+    dailyClaimedMask: 0,
+    towerCleared: 0,
+    stash: [],
+    gearPresets: Array.from({ length: GEAR_PRESET_COUNT }, () => null),
+    autoChop: false,
+    soundOn: true,
+  };
+}
+
+/** 本地日历的 YYYY-MM-DD，用来限制每日晨露只能领一次。 */
+export function localDateKey(now = Date.now()): string {
+  const date = new Date(now);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * 结算离线/在线自然回气。每满一个 CHOP_CHARGE_INTERVAL_MS 增加 1 次，
+ * 到 CHOP_CHARGE_CAP 停住。返回是否真的增加了次数（可据此存档与刷新界面）。
+ */
+export function refreshChopCharges(state: GameState, now = Date.now()): boolean {
+  if (state.chopCharges >= CHOP_CHARGE_CAP) return false;
+  if (!Number.isFinite(state.chopChargeAt) || state.chopChargeAt <= 0 || now < state.chopChargeAt) {
+    state.chopChargeAt = now;
+    return false;
+  }
+  const elapsed = now - state.chopChargeAt;
+  const gained = Math.floor(elapsed / CHOP_CHARGE_INTERVAL_MS);
+  if (gained < 1) return false;
+  const next = Math.min(CHOP_CHARGE_CAP, state.chopCharges + gained);
+  state.chopCharges = next;
+  state.chopChargeAt = next >= CHOP_CHARGE_CAP ? now : state.chopChargeAt + gained * CHOP_CHARGE_INTERVAL_MS;
+  return true;
+}
+
+/** 距离下一次自然回气还有多久；满额时为 null（不计时）。 */
+export function nextChopChargeMs(state: GameState, now = Date.now()): number | null {
+  if (state.chopCharges >= CHOP_CHARGE_CAP) return null;
+  if (!Number.isFinite(state.chopChargeAt) || state.chopChargeAt <= 0) return CHOP_CHARGE_INTERVAL_MS;
+  const elapsed = Math.max(0, now - state.chopChargeAt);
+  return Math.max(0, CHOP_CHARGE_INTERVAL_MS - elapsed);
+}
+
+/** 跨到新的本地日历日时清零日课计数与领取标记；返回是否发生了变化。 */
+export function ensureDailyReset(state: GameState, now = Date.now()): boolean {
+  const today = localDateKey(now);
+  if (state.dailyDate === today) return false;
+  state.dailyDate = today;
+  state.dailyChops = 0;
+  state.dailyLootActions = 0;
+  state.dailyUpgrades = 0;
+  state.dailyTrialWins = 0;
+  state.dailyClaimedMask = 0;
+  return true;
+}
+
+/** 当前日课进度（封顶在目标值），用于界面进度与领取校验。 */
+export function dailyTaskProgress(state: GameState, task: DailyTaskDef): number {
+  return Math.min(task.target, Math.max(0, Math.trunc(state[task.metric])));
+}
+
+export function isDailyTaskClaimed(state: GameState, taskId: number): boolean {
+  return (state.dailyClaimedMask & (1 << taskId)) !== 0;
+}
+
+export function clampRealmLevel(value: number): number {
+  return Math.min(REALMS.length - 1, Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0)));
+}
+
+export function realmDefAt(realmLevel: number): RealmDef {
+  return REALMS[clampRealmLevel(realmLevel)];
+}
+
+/** 到下一境界还需多少修为；已至最终境界为 null。 */
+export function cultivationRequired(realmLevel: number): number | null {
+  return realmDefAt(realmLevel).requiredCultivation;
+}
+
+export interface RealmStatBonus {
+  attack: number;
+  hp: number;
+  defense: number;
+  agility: number;
+  power: number;
+}
+
+/** 当前境界已累计获得的基础四维 / 道行加成（REALMS[1..realmLevel] 的逐级增量之和）。 */
+export function realmStatBonus(realmLevel: number): RealmStatBonus {
+  const max = clampRealmLevel(realmLevel);
+  const total: RealmStatBonus = { attack: 0, hp: 0, defense: 0, agility: 0, power: 0 };
+  for (let i = 1; i <= max; i += 1) {
+    const realm = REALMS[i];
+    total.attack += realm.attack;
+    total.hp += realm.hp;
+    total.defense += realm.defense;
+    total.agility += realm.agility;
+    total.power += realm.power;
+  }
+  return total;
+}
+
+/** 增加修为并封顶在当前境界门槛；已至最终境界或本境已满则不再增加。返回实际增加的修为。 */
+export function addCultivation(state: GameState, amount: number): number {
+  const required = cultivationRequired(state.realmLevel);
+  if (required === null) return 0;
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  const before = Math.max(0, Math.min(required, Math.trunc(state.cultivation)));
+  const next = Math.min(required, before + Math.floor(amount));
+  state.cultivation = next;
+  return next - before;
+}
+
+export function totalPower(
+  equipped: readonly (Item | null)[],
+  tempers: readonly number[] = [],
+  realmLevel = 0,
+): number {
+  return realmStatBonus(realmLevel).power + equipped.reduce(
+    (sum, item, index) => sum + (item ? effectiveItemPower(item, tempers[index] ?? 0) : 0),
+    BASE_POWER,
+  );
+}
+
+export function clampRootLevel(value: number): number {
+  return Math.min(ROOT_LEVELS.length, Math.max(1, Math.trunc(value)));
+}
+
+export function maxQualityForLevel(rootLevel: number): number {
+  return clampRootLevel(rootLevel) - 1;
+}
+
+/** 根脉升到下一阶所需灵髓；已满阶返回 null。 */
+export function rootUpgradeCost(rootLevel: number): number | null {
+  const level = clampRootLevel(rootLevel);
+  if (level >= ROOT_LEVELS.length) return null;
+  return ROOT_UPGRADE_COSTS[level - 1];
+}
+
+export function rollQuality(rand: () => number = Math.random, rootLevel = 1): number {
+  const weights = ROOT_LEVELS[clampRootLevel(rootLevel) - 1].weights;
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let roll = rand() * total;
+  for (let i = 0; i < weights.length; i += 1) {
+    if (weights[i] <= 0) continue;
+    roll -= weights[i];
+    if (roll <= 0) return i;
+  }
+  for (let i = weights.length - 1; i >= 0; i -= 1) {
+    if (weights[i] > 0) return i;
+  }
+  return 0;
+}
+
+export function createDrop(
+  rand: () => number = Math.random,
+  forcedQuality?: number,
+  rootLevel = 1,
+): Item {
+  const qualityIndex = clampQuality(forcedQuality ?? rollQuality(rand, rootLevel));
+  const slotId = Math.floor(rand() * SLOTS.length);
+  const prefix = DROP_PREFIXES[Math.floor(rand() * DROP_PREFIXES.length)];
+  const basePower = QUALITY_POWER_BASE * Math.pow(QUALITY_POWER_STEP, qualityIndex);
+  const power = Math.max(1, Math.round(basePower * (0.84 + rand() * 0.32)));
+  const rune = RUNE_IDS[Math.floor(rand() * RUNE_IDS.length)] ?? 'crit';
+  const stats = makeItemStats(rand, slotId, qualityIndex, power);
+  return {
+    id: makeItemId(),
+    slotId,
+    qualityIndex,
+    name: `${prefix}·${SLOTS[slotId].label}`,
+    power,
+    rune,
+    stats,
+    locked: false,
+  };
+}
+
+function makeItemId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `item-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`;
+}
+
+export function clampQuality(value: number): number {
+  return Math.min(QUALITIES.length - 1, Math.max(0, Math.trunc(value)));
+}
+
+/** 存档写入失败（隐私模式、配额）不能影响游戏继续运行。 */
+export function saveState(state: GameState): void {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+  } catch (error) {
+    console.warn('存档写入失败，本次进度只保留在内存中。', error);
+  }
+}
+
+export function loadState(): GameState {
+  try {
+    // 木灵版本 v7 已撤回：若找到 v7，先把它的所有非木灵进度迁回 v6 并删掉 v7 键，
+    // 避免回退到更早、可能已过时的 v6 存档而丢进度。此分支只做迁移，不再生成 v7。
+    const rollbackRaw = localStorage.getItem(ROLLBACK_SAVE_KEY);
+    if (rollbackRaw !== null) {
+      let rollbackValue: unknown = null;
+      try {
+        rollbackValue = JSON.parse(rollbackRaw);
+      } catch {
+        rollbackValue = null;
+      }
+      const reverted = parseSave(rollbackValue);
+      if (reverted) {
+        // 木灵已撤回：若 v7 中曾喂养过，按当时花费把灵髓退回，不让玩家为已移除的玩法付费。
+        if (isRecord(rollbackValue) && typeof rollbackValue.companionLevel === 'number' && Number.isFinite(rollbackValue.companionLevel)) {
+          const fedLevels = Math.min(ROLLBACK_FEED_COSTS.length, Math.max(0, Math.trunc(rollbackValue.companionLevel) - 1));
+          reverted.essence += ROLLBACK_FEED_COSTS.slice(0, fedLevels).reduce((sum, cost) => sum + cost, 0);
+        }
+        saveState(reverted);
+        try {
+          localStorage.removeItem(ROLLBACK_SAVE_KEY);
+        } catch {
+          // 删不掉旧键也不影响本次已迁入内存的进度；下次加载仍会优先按 v7 迁移。
+        }
+        return reverted;
+      }
+    }
+    const current = parseSave(JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null'));
+    if (current) return current;
+    for (const legacyKey of LEGACY_SAVE_KEYS) {
+      const legacy = parseSave(JSON.parse(localStorage.getItem(legacyKey) ?? 'null'));
+      if (legacy) {
+        // 迁移旧存档：保留已有进度；缺失的器纹/属性/器阶由 parseSave 按规则补齐。
+        saveState(legacy);
+        return legacy;
+      }
+    }
+  } catch {
+    // 损坏或不可读的存档按新档处理。
+  }
+  return createInitialState();
+}
+
+function parseSave(raw: unknown): GameState | null {
+  if (!isRecord(raw) || !Array.isArray(raw.equipped)) return null;
+  // v1（最早 M0）到 v6（护纹/共鸣）都能读入；raw.version 7 只用于撤回木灵后迁回 v6。
+  if (
+    raw.version !== 1 &&
+    raw.version !== 2 &&
+    raw.version !== 3 &&
+    raw.version !== 4 &&
+    raw.version !== 5 &&
+    raw.version !== 6 &&
+    raw.version !== 7 &&
+    raw.version !== SAVE_VERSION
+  ) return null;
+  const equipped = Array.from({ length: SLOTS.length }, (_, index) =>
+    normalizeItem((raw.equipped as unknown[])[index]),
+  );
+  const rawTempers = Array.isArray(raw.tempers) ? raw.tempers : [];
+  const towerCleared = clampInt(raw.towerCleared, 0, TRIAL_FLOORS.length, 0);
+  const realmLevel = typeof raw.realmLevel === 'number' ? clampRealmLevel(raw.realmLevel) : 0;
+  const realmNeed = cultivationRequired(realmLevel);
+  const cultivation = realmNeed === null ? 0 : clampInt(raw.cultivation, 0, realmNeed, 0);
+  const stash = (Array.isArray(raw.stash) ? raw.stash : [])
+    .map((value) => normalizeItem(value))
+    .filter((item): item is Item => item !== null)
+    .slice(0, STASH_CAPACITY);
+  const rawPresets = Array.isArray(raw.gearPresets) ? raw.gearPresets : [];
+  const gearPresets: (GearPresetSnapshot | null)[] = Array.from({ length: GEAR_PRESET_COUNT }, (_, index) => {
+    const preset = rawPresets[index];
+    if (!isRecord(preset) || !Array.isArray(preset.equipped)) return null;
+    const presetEquipped = preset.equipped;
+    const presetTempers = Array.isArray(preset.tempers) ? preset.tempers : [];
+    return {
+      equipped: Array.from({ length: SLOTS.length }, (_, slot) => normalizeItem(presetEquipped[slot])),
+      tempers: Array.from({ length: SLOTS.length }, (_, slot) =>
+        typeof presetTempers[slot] === 'number' ? clampTemperLevel(presetTempers[slot]) : 0,
+      ),
+    };
+  });
+  return {
+    version: SAVE_VERSION,
+    equipped,
+    tempers: Array.from({ length: SLOTS.length }, (_, index) =>
+      typeof rawTempers[index] === 'number' ? clampTemperLevel(rawTempers[index]) : 0,
+    ),
+    ringProgress: clampInt(raw.ringProgress, 0, RING_NEED, 0),
+    essence: clampInt(raw.essence, 0, Number.MAX_SAFE_INTEGER, 0),
+    chops: clampInt(raw.chops, 0, Number.MAX_SAFE_INTEGER, 0),
+    drops: clampInt(raw.drops, 0, Number.MAX_SAFE_INTEGER, 0),
+    rootLevel: clampRootLevel(typeof raw.rootLevel === 'number' ? raw.rootLevel : 1),
+    realmLevel,
+    cultivation,
+    // 旧存档没有桃露字段：第一次升级到本版时补满 30 次；已领晨露日期默认未领。
+    chopCharges: typeof raw.chopCharges === 'number'
+      ? clampInt(raw.chopCharges, 0, CHOP_CHARGE_CAP, CHOP_CHARGE_CAP)
+      : CHOP_CHARGE_CAP,
+    chopChargeAt: typeof raw.chopChargeAt === 'number' && Number.isFinite(raw.chopChargeAt) && raw.chopChargeAt > 0
+      ? Math.trunc(raw.chopChargeAt)
+      : Date.now(),
+    dailyDewDate: typeof raw.dailyDewDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dailyDewDate)
+      ? raw.dailyDewDate
+      : '',
+    dailyDate: typeof raw.dailyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dailyDate)
+      ? raw.dailyDate
+      : localDateKey(),
+    dailyChops: clampInt(raw.dailyChops, 0, Number.MAX_SAFE_INTEGER, 0),
+    dailyLootActions: clampInt(raw.dailyLootActions, 0, Number.MAX_SAFE_INTEGER, 0),
+    dailyUpgrades: clampInt(raw.dailyUpgrades, 0, Number.MAX_SAFE_INTEGER, 0),
+    dailyTrialWins: clampInt(raw.dailyTrialWins, 0, Number.MAX_SAFE_INTEGER, 0),
+    dailyClaimedMask: clampInt(raw.dailyClaimedMask, 0, (1 << DAILY_TASKS.length) - 1, 0),
+    towerCleared,
+    stash,
+    gearPresets,
+    autoChop: raw.autoChop === true,
+    soundOn: raw.soundOn !== false,
+  };
+}
+
+function normalizeItem(value: unknown): Item | null {
+  if (!isRecord(value)) return null;
+  if (
+    typeof value.slotId !== 'number' ||
+    typeof value.qualityIndex !== 'number' ||
+    typeof value.power !== 'number' ||
+    typeof value.name !== 'string' ||
+    !Number.isFinite(value.power) ||
+    value.power <= 0
+  ) {
+    return null;
+  }
+  const slotId = Math.trunc(value.slotId);
+  const qualityIndex = Math.trunc(value.qualityIndex);
+  if (slotId < 0 || slotId >= SLOTS.length || qualityIndex < 0 || qualityIndex >= QUALITIES.length) {
+    return null;
+  }
+  const id = typeof value.id === 'string' ? value.id : makeItemId();
+  const power = Math.max(1, Math.round(value.power));
+  const runeSeed = `${id}|${value.name}|${slotId}|${qualityIndex}`;
+  const stats = normalizeItemStats(value.stats, () =>
+    makeItemStats(
+      seededRandom(fnvHash(`${runeSeed}|${power}|stats`)),
+      slotId,
+      qualityIndex,
+      power,
+    ),
+  );
+  return {
+    id,
+    slotId,
+    qualityIndex,
+    name: value.name,
+    power,
+    rune: normalizeRune(value.rune, runeSeed),
+    stats,
+    locked: value.locked === true,
+  };
+}
+
+function normalizeRune(value: unknown, seed: string): RuneId {
+  if (typeof value === 'string' && (RUNE_IDS as readonly string[]).includes(value)) {
+    return value as RuneId;
+  }
+  // 旧存档里的遗物没有器纹：按 id/名字等做稳定哈希，重读不会变化。
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return RUNE_IDS[(hash >>> 0) % RUNE_IDS.length];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}

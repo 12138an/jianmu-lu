@@ -1,0 +1,2155 @@
+import { audio } from '../audio';
+import { bus, EVENTS } from '../bus';
+import type {
+  BreakthroughPayload,
+  ChopResult,
+  DropChoicePayload,
+  EquipTemperedPayload,
+  EquipRuneRefinedPayload,
+  EquipRuneReforgedPayload,
+  EquipLockToggledPayload,
+  RevealPayload,
+  RootUpgradedPayload,
+  StateSyncPayload,
+  TrialStartedPayload,
+} from '../controller';
+import {
+  BATTLE_STATS,
+  CHARGE_EXCHANGE_AMOUNT,
+  CHARGE_EXCHANGE_COST,
+  CHOP_CHARGE_CAP,
+  CHOP_CHARGE_INTERVAL_MS,
+  DAILY_TASKS,
+  DAILY_DEW_CHARGES,
+  GEAR_PRESET_COUNT,
+  GEAR_PRESET_NAMES,
+  RUNE_RESONANCE_LABELS,
+  RUNE_RESONANCE_TIER_NAMES,
+  RUNE_SCHOOL_NAMES,
+  RUNES,
+  QUALITIES,
+  RING_NEED,
+  RING_SKILLS,
+  REALMS,
+  ROOT_LEVELS,
+  SLOTS,
+  STASH_CAPACITY,
+  TEMPER_POWER_STEP,
+  TRIAL_FLOORS,
+  TRIAL_BOONS,
+  characterAttributes,
+  dailyTaskProgress,
+  dropChanceForRing,
+  clampTemperLevel,
+  cultivationRequired,
+  effectiveItemPower,
+  effectiveItemStats,
+  equipmentEffects,
+  formatRatePercent,
+  isDailyTaskClaimed,
+  localDateKey,
+  nextRingSkill,
+  nextChopChargeMs,
+  rootUpgradeCost,
+  runeByItem,
+  runeCounts,
+  runeRefineCost,
+  runeReforgeCost,
+  runeResonanceBonus,
+  runeResonanceTier,
+  runeSchoolEffectSummary,
+  nextRuneResonanceAt,
+  realmDefAt,
+  realmStatBonus,
+  runeSummary,
+  temperCost,
+  totalPower,
+  totalCritChance,
+  unlockedRingSkills,
+  type GameState,
+  type Item,
+  type BattleStatId,
+  type TrialEvent,
+} from '../rules';
+
+interface PerfPayload {
+  fps: number;
+}
+
+interface LatencyPayload {
+  ms: number;
+}
+
+interface GearCell {
+  root: HTMLDivElement;
+  glyph: HTMLSpanElement;
+  name: HTMLSpanElement;
+  temper: HTMLSpanElement;
+  lock: HTMLSpanElement;
+}
+
+type PrimaryAttr = 'attack' | 'hp' | 'defense' | 'agility';
+
+const numberFormat = new Intl.NumberFormat('zh-CN');
+const formatNumber = (value: number): string => numberFormat.format(Math.round(value));
+const CN_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
+const GUIDE_SEEN_KEY = 'jianmu-guide-seen-v1';
+
+function byId<T extends HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`找不到界面元素 #${id}`);
+  return element as T;
+}
+
+/**
+ * 所有 DOM 界面：道行、年轮、十二器、掉落日志、调试面板、全屏“新录”。
+ * Hud 只读写 DOM，不直接改游戏状态；所有指令通过 bus 发给 controller。
+ */
+export class Hud {
+  private readonly powerEl: HTMLElement;
+  private readonly essenceEl: HTMLElement;
+  private readonly chopsEl: HTMLElement;
+  private readonly dropsStatEl: HTMLElement;
+  private readonly critStatEl: HTMLElement;
+  private readonly ringCountEl: HTMLElement;
+  private readonly ringRowEl: HTMLElement;
+  private readonly ringChanceEl: HTMLElement;
+  private readonly chargeBtnEl: HTMLButtonElement;
+  private readonly chopChargesEl: HTMLElement;
+  private readonly chopBtnEl: HTMLButtonElement;
+  private readonly chopHintEl: HTMLElement;
+  private readonly chargePanelEl: HTMLElement;
+  private readonly chargePanelCountEl: HTMLElement;
+  private readonly chargePanelTimerEl: HTMLElement;
+  private readonly chargeRegenFillEl: HTMLElement;
+  private readonly dailyDewBtnEl: HTMLButtonElement;
+  private readonly buyChargeBtnEl: HTMLButtonElement;
+  private readonly multiChopBtnEl: HTMLButtonElement;
+  private readonly chargeTowerCountEl: HTMLElement;
+  private readonly hudToastEl: HTMLElement;
+  private readonly dailyBtnEl: HTMLButtonElement;
+  private readonly dailySummaryEl: HTMLElement;
+  private readonly dailyBadgeEl: HTMLElement;
+  private readonly dailyPanelEl: HTMLElement;
+  private readonly dailyTasksEl: HTMLElement;
+  private readonly dailyProgressEl: HTMLElement;
+  private readonly realmStripEl: HTMLElement;
+  private readonly realmNameEl: HTMLElement;
+  private readonly cultivationBarEl: HTMLElement;
+  private readonly cultivationFillEl: HTMLElement;
+  private readonly cultivationCountEl: HTMLElement;
+  private readonly breakthroughBtnEl: HTMLButtonElement;
+  private readonly breakthroughOverlayEl: HTMLElement;
+  private readonly breakthroughRealmEl: HTMLElement;
+  private readonly breakthroughTitleEl: HTMLElement;
+  private readonly breakthroughRewardEl: HTMLElement;
+  private readonly dropCountEl: HTMLElement;
+  private readonly ringPips: HTMLElement[];
+  private readonly gearGrid: HTMLElement;
+  private readonly gearCells: GearCell[] = [];
+  private readonly dropLog: HTMLElement;
+  private readonly autoBtn: HTMLButtonElement;
+  private readonly autoStateEl: HTMLElement;
+  private readonly soundBtn: HTMLButtonElement;
+  private readonly soundStateEl: HTMLElement;
+  private readonly debugBtn: HTMLButtonElement;
+  private readonly debugPanel: HTMLElement;
+  private readonly fpsEl: HTMLElement;
+  private readonly latencyEl: HTMLElement;
+  private readonly revealEl: HTMLElement;
+  private readonly revealQualityEl: HTMLElement;
+  private readonly revealGlyphEl: HTMLElement;
+  private readonly revealNameEl: HTMLElement;
+  private readonly revealOutcomeEl: HTMLElement;
+  private readonly revealPowerEl: HTMLElement;
+  private readonly rootBlockEl: HTMLElement;
+  private readonly rootNameEl: HTMLElement;
+  private readonly rootCapEl: HTMLElement;
+  private readonly rootSubEl: HTMLElement;
+  private readonly rootSkillEl: HTMLElement;
+  private readonly rootCostEl: HTMLElement;
+  private readonly rootUpgradeBtn: HTMLButtonElement;
+  private readonly gearDetailEl: HTMLElement;
+  private readonly detailGlyphEl: HTMLElement;
+  private readonly detailNameEl: HTMLElement;
+  private readonly detailMetaEl: HTMLElement;
+  private readonly detailPowerEl: HTMLElement;
+  private readonly detailRuneGlyphEl: HTMLElement;
+  private readonly detailRuneNameEl: HTMLElement;
+  private readonly detailRuneDescEl: HTMLElement;
+  private readonly detailRuneCostEl: HTMLElement;
+  private readonly detailRuneBtn: HTMLButtonElement;
+  private readonly detailLockBtn: HTMLButtonElement;
+  private readonly detailReforgeCostEl: HTMLElement;
+  private readonly detailReforgeOptionsEl: HTMLElement;
+  private readonly detailResonanceHintEl: HTMLElement;
+  private readonly resonanceGridEl: HTMLElement;
+  private readonly detailTemperLevelEl: HTMLElement;
+  private readonly detailTemperBonusEl: HTMLElement;
+  private readonly detailTemperCostEl: HTMLElement;
+  private readonly detailTemperBtn: HTMLButtonElement;
+  private readonly primaryStatEls: Record<PrimaryAttr, HTMLElement>;
+  private readonly battleStatEls: Record<BattleStatId, HTMLElement>;
+  private readonly detailPrimaryEls: Record<PrimaryAttr, HTMLElement>;
+  private readonly detailBattleEl: HTMLElement;
+  private readonly characterPanelEl: HTMLElement;
+  private readonly sheetPowerEl: HTMLElement;
+  private readonly sheetPrimaryEls: Record<PrimaryAttr, HTMLElement>;
+  private readonly trialPanelEl: HTMLElement;
+  private readonly dropChoiceEl: HTMLElement;
+  private readonly dropChoiceQualityEl: HTMLElement;
+  private readonly dropChoiceNameEl: HTMLElement;
+  private readonly dropChoiceDeltaEl: HTMLElement;
+  private readonly dropChoiceGlyphEl: HTMLElement;
+  private readonly dropChoiceSubEl: HTMLElement;
+  private readonly dropChoiceStatsEl: HTMLElement;
+  private readonly dropChoiceRuneEl: HTMLElement;
+  private readonly dropChoiceSchoolEl: HTMLElement;
+  private readonly dropChoiceCurrentEl: HTMLElement;
+  private readonly dropChoiceDismantleBtn: HTMLButtonElement;
+  private readonly dropChoiceEssenceEl: HTMLElement;
+  private readonly dropChoiceEquipBtn: HTMLButtonElement;
+  private readonly dropChoiceEquipLabelEl: HTMLElement;
+  private readonly trialBoonsEl: HTMLElement;
+  private readonly trialBoonOverlayEl: HTMLElement;
+  private readonly trialBoonOptionsEl: HTMLElement;
+  private readonly stashBtnEl: HTMLButtonElement;
+  private readonly stashCountEl: HTMLElement;
+  private readonly stashPanelEl: HTMLElement;
+  private readonly stashListEl: HTMLElement;
+  private readonly stashEmptyEl: HTMLElement;
+  private readonly stashCapacityEl: HTMLElement;
+  private readonly stashDetailTextEl: HTMLElement;
+  private readonly stashDismantleBtn: HTMLButtonElement;
+  private readonly stashEquipBtn: HTMLButtonElement;
+  private readonly presetListEl: HTMLElement;
+  private readonly dropChoiceStashEl: HTMLElement;
+  private readonly honorTitleEl: HTMLElement;
+  private readonly guidePanelEl: HTMLElement;
+  private readonly guideBtnEl: HTMLButtonElement;
+  private readonly guideAdviceEl: HTMLElement;
+  private readonly coachTipEl: HTMLElement;
+
+  private shownPower = 0;
+  private powerRaf = 0;
+  private revealOpen = false;
+  private revealTimer = 0;
+  private selectedSlot: number | null = null;
+  private selectedStashIndex: number | null = null;
+  private currentState: GameState | null = null;
+  private activeTrial: TrialStartedPayload | null = null;
+  private trialTimer = 0;
+  private trialEventIndex = 0;
+  private trialPlaybackDone = false;
+  private trialEventDelay = 420;
+  private hudToastTimer = 0;
+  private breakthroughTimer = 0;
+
+  constructor() {
+    this.powerEl = byId('power');
+    this.essenceEl = byId('essence');
+    this.chopsEl = byId('chops');
+    this.dropsStatEl = byId('drops-stat');
+    this.critStatEl = byId('crit-stat');
+    this.ringCountEl = byId('ring-count');
+    this.ringRowEl = byId('ring-row');
+    this.ringChanceEl = byId('ring-chance');
+    this.chargeBtnEl = byId<HTMLButtonElement>('charges-btn');
+    this.chopChargesEl = byId('chop-charges');
+    this.chopBtnEl = byId<HTMLButtonElement>('chop-btn');
+    this.chopHintEl = byId('chop-btn').querySelector<HTMLElement>('.chop-hint') ?? byId('chop-btn');
+    this.chargePanelEl = byId('charge-panel');
+    this.chargePanelCountEl = byId('charge-panel-count');
+    this.chargePanelTimerEl = byId('charge-panel-timer');
+    this.chargeRegenFillEl = byId('charge-regen-fill');
+    this.dailyDewBtnEl = byId<HTMLButtonElement>('daily-dew-btn');
+    this.buyChargeBtnEl = byId<HTMLButtonElement>('buy-charge-btn');
+    this.multiChopBtnEl = byId<HTMLButtonElement>('multi-chop-btn');
+    this.chargeTowerCountEl = byId('charge-tower-count');
+    this.hudToastEl = byId('hud-toast');
+    this.dailyBtnEl = byId<HTMLButtonElement>('daily-btn');
+    this.dailySummaryEl = byId('daily-summary');
+    this.dailyBadgeEl = byId('daily-badge');
+    this.dailyPanelEl = byId('daily-panel');
+    this.dailyTasksEl = byId('daily-tasks');
+    this.dailyProgressEl = byId('daily-progress');
+    this.honorTitleEl = byId('honor-title');
+    this.guidePanelEl = byId('guide-panel');
+    this.guideBtnEl = byId<HTMLButtonElement>('guide-btn');
+    this.guideAdviceEl = byId('guide-advice');
+    this.coachTipEl = byId('coach-tip');
+    this.realmStripEl = byId('realm-strip');
+    this.realmNameEl = byId('realm-name');
+    this.cultivationBarEl = this.realmStripEl.querySelector<HTMLElement>('.cultivation-bar') ?? this.realmStripEl;
+    this.cultivationFillEl = byId('cultivation-fill');
+    this.cultivationCountEl = byId('cultivation-count');
+    this.breakthroughBtnEl = byId<HTMLButtonElement>('breakthrough-btn');
+    this.breakthroughOverlayEl = byId('breakthrough-overlay');
+    this.breakthroughRealmEl = byId('breakthrough-realm');
+    this.breakthroughTitleEl = byId('breakthrough-title');
+    this.breakthroughRewardEl = byId('breakthrough-reward');
+    this.dropCountEl = byId('drop-count');
+    this.gearGrid = byId('gear-grid');
+    this.dropLog = byId('drop-log');
+    this.autoBtn = byId<HTMLButtonElement>('auto-btn');
+    this.autoStateEl = byId('auto-state');
+    this.soundBtn = byId<HTMLButtonElement>('sound-btn');
+    this.soundStateEl = byId('sound-state');
+    this.debugBtn = byId<HTMLButtonElement>('debug-btn');
+    this.debugPanel = byId('debug-panel');
+    this.fpsEl = byId('fps');
+    this.latencyEl = byId('latency');
+    this.revealEl = byId('reveal');
+    this.revealQualityEl = byId('reveal-quality');
+    this.revealGlyphEl = byId('reveal-glyph');
+    this.revealNameEl = byId('reveal-name');
+    this.revealOutcomeEl = byId('reveal-outcome');
+    this.revealPowerEl = byId('reveal-power');
+    this.rootBlockEl = byId('root-block');
+    this.rootNameEl = byId('root-name');
+    this.rootCapEl = byId('root-cap');
+    this.rootSubEl = byId('root-sub');
+    this.rootSkillEl = byId('root-skill');
+    this.rootCostEl = byId('root-cost');
+    this.rootUpgradeBtn = byId<HTMLButtonElement>('root-upgrade-btn');
+    this.gearDetailEl = byId('gear-detail');
+    this.detailGlyphEl = byId('detail-glyph');
+    this.detailNameEl = byId('detail-name');
+    this.detailMetaEl = byId('detail-meta');
+    this.detailPowerEl = byId('detail-power');
+    this.detailRuneGlyphEl = byId('detail-rune-glyph');
+    this.detailRuneNameEl = byId('detail-rune-name');
+    this.detailRuneDescEl = byId('detail-rune-desc');
+    this.detailRuneCostEl = byId('detail-rune-cost');
+    this.detailRuneBtn = byId<HTMLButtonElement>('detail-rune-btn');
+    this.detailLockBtn = byId<HTMLButtonElement>('detail-lock-btn');
+    this.detailReforgeCostEl = byId('detail-reforge-cost');
+    this.detailReforgeOptionsEl = byId('detail-reforge-options');
+    this.detailResonanceHintEl = byId('detail-resonance-hint');
+    this.resonanceGridEl = byId('resonance-grid');
+    this.detailTemperLevelEl = byId('detail-temper-level');
+    this.detailTemperBonusEl = byId('detail-temper-bonus');
+    this.detailTemperCostEl = byId('detail-temper-cost');
+    this.detailTemperBtn = byId<HTMLButtonElement>('detail-temper-btn');
+    this.primaryStatEls = {
+      attack: byId('stat-attack'),
+      hp: byId('stat-hp'),
+      defense: byId('stat-defense'),
+      agility: byId('stat-agility'),
+    };
+    this.battleStatEls = {
+      combo: byId('stat-combo'),
+      crit: this.critStatEl,
+      stun: byId('stat-stun'),
+      dodge: byId('stat-dodge'),
+      lifesteal: byId('stat-lifesteal'),
+      counter: byId('stat-counter'),
+    };
+    this.detailPrimaryEls = {
+      attack: byId('detail-attack'),
+      hp: byId('detail-hp'),
+      defense: byId('detail-defense'),
+      agility: byId('detail-agility'),
+    };
+    this.detailBattleEl = byId('detail-battle');
+    this.characterPanelEl = byId('character-panel');
+    this.sheetPowerEl = byId('sheet-power');
+    this.sheetPrimaryEls = {
+      attack: byId('sheet-attack'),
+      hp: byId('sheet-hp'),
+      defense: byId('sheet-defense'),
+      agility: byId('sheet-agility'),
+    };
+    this.trialPanelEl = byId('trial-panel');
+    this.dropChoiceEl = byId('drop-choice');
+    this.dropChoiceQualityEl = byId('drop-choice-quality');
+    this.dropChoiceNameEl = byId('drop-choice-name');
+    this.dropChoiceDeltaEl = byId('drop-choice-delta');
+    this.dropChoiceGlyphEl = byId('drop-choice-glyph');
+    this.dropChoiceSubEl = byId('drop-choice-sub');
+    this.dropChoiceStatsEl = byId('drop-choice-stats');
+    this.dropChoiceRuneEl = byId('drop-choice-rune');
+    this.dropChoiceSchoolEl = byId('drop-choice-school');
+    this.dropChoiceStashEl = byId('drop-choice-stash');
+    this.dropChoiceCurrentEl = byId('drop-choice-current');
+    this.dropChoiceDismantleBtn = byId<HTMLButtonElement>('drop-choice-dismantle');
+    this.dropChoiceEssenceEl = byId('drop-choice-essence');
+    this.dropChoiceEquipBtn = byId<HTMLButtonElement>('drop-choice-equip');
+    this.dropChoiceEquipLabelEl = byId('drop-choice-equip-label');
+    this.trialBoonsEl = byId('trial-boons');
+    this.trialBoonOverlayEl = byId('trial-boon-overlay');
+    this.trialBoonOptionsEl = byId('trial-boon-options');
+    this.stashBtnEl = byId<HTMLButtonElement>('stash-btn');
+    this.stashCountEl = byId('stash-count');
+    this.stashPanelEl = byId('stash-panel');
+    this.stashListEl = byId('stash-list');
+    this.stashEmptyEl = byId('stash-empty');
+    this.stashCapacityEl = byId('stash-capacity');
+    this.stashDetailTextEl = byId('stash-detail-text');
+    this.stashDismantleBtn = byId<HTMLButtonElement>('stash-dismantle-btn');
+    this.stashEquipBtn = byId<HTMLButtonElement>('stash-equip-btn');
+    this.presetListEl = byId('preset-list');
+
+    const pipsEl = byId('ring-pips');
+    this.ringPips = Array.from(pipsEl.querySelectorAll('i'));
+    byId('ring-total').textContent = String(RING_NEED);
+
+    this.buildGearGrid();
+    this.bindEvents();
+    this.clearLog();
+    this.maybeOpenGuideOnFirstRun();
+  }
+
+  private buildGearGrid(): void {
+    for (let i = 0; i < SLOTS.length; i += 1) {
+      const root = document.createElement('div');
+      root.className = 'gear-cell';
+      root.dataset.slot = String(i);
+      root.title = `${SLOTS[i].label}：未得`;
+
+      const glyph = document.createElement('span');
+      glyph.className = 'gear-glyph';
+      glyph.textContent = SLOTS[i].glyph;
+
+      const name = document.createElement('span');
+      name.className = 'gear-name';
+      name.textContent = '未得';
+
+      const temper = document.createElement('span');
+      temper.className = 'gear-temper';
+
+      const lock = document.createElement('span');
+      lock.className = 'gear-lock';
+
+      root.append(glyph, name, temper, lock);
+      this.gearGrid.append(root);
+      this.gearCells.push({ root, glyph, name, temper, lock });
+    }
+  }
+
+  private bindEvents(): void {
+    byId<HTMLButtonElement>('chop-btn').addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      bus.emit(EVENTS.chop, 'manual');
+    });
+    this.guideBtnEl.addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.openGuidePanel();
+    });
+    byId('guide-close').addEventListener('click', () => this.closeGuidePanel());
+    byId('guide-cta').addEventListener('click', () => this.closeGuidePanel());
+    this.guidePanelEl.addEventListener('click', (event) => {
+      if (event.target === this.guidePanelEl) this.closeGuidePanel();
+    });
+    this.chargeBtnEl.addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.openChargePanel();
+    });
+    this.dailyBtnEl.addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.openDailyPanel();
+    });
+    this.breakthroughBtnEl.addEventListener('click', () => {
+      if (this.breakthroughBtnEl.disabled) return;
+      audio.unlock();
+      this.tap();
+      bus.emit(EVENTS.uiBreakthrough);
+      this.breakthroughBtnEl.blur();
+    });
+    byId('daily-close').addEventListener('click', () => {
+      this.tap();
+      this.closeDailyPanel();
+    });
+    this.dailyPanelEl.addEventListener('click', (event) => {
+      if (event.target === this.dailyPanelEl) this.closeDailyPanel();
+    });
+    this.dailyTasksEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button.daily-claim');
+      if (!button || button.disabled) return;
+      const taskId = Number(button.dataset.task);
+      if (!Number.isInteger(taskId)) return;
+      audio.unlock();
+      bus.emit(EVENTS.uiClaimDailyTask, taskId);
+    });
+    this.stashBtnEl.addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.openStashPanel();
+    });
+    byId('stash-close').addEventListener('click', () => {
+      this.tap();
+      this.closeStashPanel();
+    });
+    this.stashPanelEl.addEventListener('click', (event) => {
+      if (event.target === this.stashPanelEl) this.closeStashPanel();
+    });
+    this.presetListEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('.preset-action');
+      if (!button || button.disabled) return;
+      const index = Number(button.dataset.preset);
+      if (!Number.isInteger(index)) return;
+      audio.unlock();
+      this.tap();
+      if (button.dataset.presetAction === 'apply') bus.emit(EVENTS.uiApplyGearPreset, index);
+      else bus.emit(EVENTS.uiSaveGearPreset, index);
+    });
+    this.stashListEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('.stash-item');
+      if (!button) return;
+      const index = Number(button.dataset.stashIndex);
+      if (!Number.isInteger(index)) return;
+      this.tap();
+      this.selectedStashIndex = index;
+      this.renderStashPanel();
+    });
+    this.stashEquipBtn.addEventListener('click', () => {
+      if (this.stashEquipBtn.disabled || this.selectedStashIndex === null) return;
+      audio.unlock();
+      this.tap();
+      bus.emit(EVENTS.uiStashEquip, this.selectedStashIndex);
+    });
+    this.stashDismantleBtn.addEventListener('click', () => {
+      if (this.stashDismantleBtn.disabled || this.selectedStashIndex === null) return;
+      audio.unlock();
+      this.tap();
+      bus.emit(EVENTS.uiStashDismantle, this.selectedStashIndex);
+    });
+    byId('charge-close').addEventListener('click', () => {
+      this.tap();
+      this.closeChargePanel();
+    });
+    this.chargePanelEl.addEventListener('click', (event) => {
+      if (event.target === this.chargePanelEl) this.closeChargePanel();
+    });
+    this.dailyDewBtnEl.addEventListener('click', () => {
+      if (this.dailyDewBtnEl.disabled) return;
+      audio.unlock();
+      bus.emit(EVENTS.uiClaimDailyDew);
+    });
+    this.buyChargeBtnEl.addEventListener('click', () => {
+      if (this.buyChargeBtnEl.disabled) return;
+      audio.unlock();
+      bus.emit(EVENTS.uiBuyChopCharges);
+    });
+    this.multiChopBtnEl.addEventListener('click', () => {
+      if (this.multiChopBtnEl.disabled) return;
+      audio.unlock();
+      this.tap();
+      bus.emit(EVENTS.uiMultiChop, 5);
+      this.closeChargePanel();
+      this.multiChopBtnEl.blur();
+    });
+
+    this.autoBtn.addEventListener('click', () => {
+      audio.unlock();
+      bus.emit(EVENTS.uiAutoToggle);
+      this.autoBtn.blur();
+    });
+
+    this.soundBtn.addEventListener('click', () => {
+      bus.emit(EVENTS.uiSoundToggle);
+      audio.unlock();
+      this.soundBtn.blur();
+    });
+
+    this.debugBtn.addEventListener('click', () => {
+      this.tap();
+      this.toggleDebug();
+    });
+
+    for (const button of this.debugPanel.querySelectorAll<HTMLButtonElement>('button[data-force]')) {
+      button.addEventListener('click', () => {
+        this.tap();
+        const value = Number(button.dataset.force);
+        if (Number.isInteger(value)) bus.emit(EVENTS.uiForceDrop, value);
+        button.blur();
+      });
+    }
+
+    byId<HTMLButtonElement>('reset-btn').addEventListener('click', () => {
+      if (!window.confirm('确定重置进度？十二器、道行、灵髓、建木根脉都会清空。')) return;
+      bus.emit(EVENTS.uiReset);
+    });
+
+    this.rootUpgradeBtn.addEventListener('click', () => {
+      this.tap();
+      bus.emit(EVENTS.uiUpgradeRoot);
+      this.rootUpgradeBtn.blur();
+    });
+
+    this.gearGrid.addEventListener('click', this.onGearGridClick);
+    byId('gear-detail-close').addEventListener('click', () => {
+      this.tap();
+      this.closeGearDetail();
+    });
+    this.gearDetailEl.addEventListener('click', (event) => {
+      if (event.target === this.gearDetailEl) this.closeGearDetail();
+    });
+    this.detailTemperBtn.addEventListener('click', () => {
+      if (this.selectedSlot === null) return;
+      this.tap();
+      bus.emit(EVENTS.uiTemperSlot, this.selectedSlot);
+    });
+    this.detailRuneBtn.addEventListener('click', () => {
+      if (this.selectedSlot === null) return;
+      this.tap();
+      bus.emit(EVENTS.uiRefineRune, this.selectedSlot);
+    });
+    this.detailLockBtn.addEventListener('click', () => {
+      if (this.selectedSlot === null) return;
+      this.tap();
+      bus.emit(EVENTS.uiToggleRuneLock, this.selectedSlot);
+    });
+    this.detailReforgeOptionsEl.addEventListener('click', (event) => {
+      if (this.selectedSlot === null || !(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button[data-rune]');
+      if (!button || button.disabled || !button.dataset.rune) return;
+      this.tap();
+      bus.emit(EVENTS.uiReforgeRune, { slotId: this.selectedSlot, rune: button.dataset.rune });
+    });
+
+    byId('attr-btn').addEventListener('click', () => {
+      this.tap();
+      this.openCharacterPanel();
+    });
+    byId('attr-cards').addEventListener('click', () => {
+      this.tap();
+      this.openCharacterPanel();
+    });
+    byId('character-close').addEventListener('click', () => this.closeCharacterPanel());
+    this.characterPanelEl.addEventListener('click', (event) => {
+      if (event.target === this.characterPanelEl) this.closeCharacterPanel();
+    });
+
+    byId('trial-btn').addEventListener('click', () => {
+      this.tap();
+      this.closeGearDetail();
+      this.closeCharacterPanel();
+      bus.emit(EVENTS.uiStartTrial);
+    });
+    byId('trial-close').addEventListener('click', () => this.closeTrialPanel());
+    byId('trial-skip').addEventListener('click', () => {
+      this.tap();
+      this.skipTrialPlayback();
+    });
+    byId('trial-done').addEventListener('click', () => {
+      this.tap();
+      this.closeTrialPanel();
+    });
+    byId('trial-retry').addEventListener('click', () => {
+      this.tap();
+      this.retryTrial();
+    });
+    byId('trial-next').addEventListener('click', () => {
+      this.tap();
+      this.nextTrial();
+    });
+    this.trialBoonOptionsEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button[data-boon]');
+      if (!button || button.disabled) return;
+      for (const option of this.trialBoonOptionsEl.querySelectorAll<HTMLButtonElement>('button[data-boon]')) {
+        option.disabled = true;
+      }
+      this.tap();
+      bus.emit(EVENTS.uiChooseTrialBoon, button.dataset.boon);
+    });
+    this.trialPanelEl.addEventListener('click', (event) => {
+      if (event.target === this.trialPanelEl) this.closeTrialPanel();
+    });
+    this.dropChoiceDismantleBtn.addEventListener('click', () => {
+      this.tap();
+      bus.emit(EVENTS.uiDropChoice, 'dismantle');
+    });
+    this.dropChoiceEquipBtn.addEventListener('click', () => {
+      if (this.dropChoiceEquipBtn.disabled) return;
+      this.tap();
+      bus.emit(EVENTS.uiDropChoice, 'equip');
+    });
+
+    this.revealEl.addEventListener('click', () => {
+      this.closeReveal();
+    });
+
+    window.addEventListener('pointerdown', this.unlockAudioOnce, { capture: true, once: true });
+    window.addEventListener('keydown', this.unlockAudioOnce, { capture: true, once: true });
+    window.addEventListener('keydown', this.onKeyDown);
+
+    bus.on(EVENTS.chopResult, this.onChopResult);
+    bus.on(EVENTS.chopBlocked, this.onChopBlocked);
+    bus.on(EVENTS.chargeTick, this.onChargeTick);
+    bus.on(EVENTS.toast, this.onToast);
+    bus.on(EVENTS.stateSync, this.onStateSync);
+    bus.on(EVENTS.reveal, this.onReveal);
+    bus.on(EVENTS.rootUpgraded, this.onRootUpgraded);
+    bus.on(EVENTS.breakthrough, this.onBreakthrough);
+    bus.on(EVENTS.equipTempered, this.onEquipTempered);
+    bus.on(EVENTS.equipRuneRefined, this.onRuneRefined);
+    bus.on(EVENTS.equipRuneReforged, this.onRuneReforged);
+    bus.on(EVENTS.equipLockToggled, this.onLockToggled);
+    bus.on(EVENTS.trialStarted, this.onTrialStarted);
+    bus.on(EVENTS.dropChoice, this.onDropChoice);
+    bus.on(EVENTS.dropResolved, this.onDropResolved);
+    bus.on(EVENTS.perf, this.onPerf);
+    bus.on(EVENTS.latency, this.onLatency);
+  }
+
+  private unlockAudioOnce = (): void => {
+    audio.unlock();
+  };
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.guidePanelEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeGuidePanel();
+      return;
+    }
+    if (!this.dropChoiceEl.hidden) {
+      if (event.key === 'F1' || event.key === 'Escape') event.preventDefault();
+      return;
+    }
+    if (!this.chargePanelEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeChargePanel();
+      return;
+    }
+    if (!this.dailyPanelEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeDailyPanel();
+      return;
+    }
+    if (!this.stashPanelEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeStashPanel();
+      return;
+    }
+    if (!this.breakthroughOverlayEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      return;
+    }
+    if (event.key === 'F1') {
+      event.preventDefault();
+      if (this.revealOpen || !this.trialPanelEl.hidden) return;
+      this.tap();
+      this.toggleDebug();
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (this.revealOpen) {
+        event.preventDefault();
+        this.closeReveal();
+      } else if (!this.trialPanelEl.hidden) {
+        event.preventDefault();
+        if (!this.trialPlaybackDone) this.skipTrialPlayback();
+        else this.closeTrialPanel();
+      } else if (!this.characterPanelEl.hidden) {
+        event.preventDefault();
+        this.closeCharacterPanel();
+      } else if (!this.gearDetailEl.hidden) {
+        event.preventDefault();
+        this.closeGearDetail();
+      }
+    }
+  };
+
+  private tap(): void {
+    audio.unlock();
+    audio.playClick();
+  }
+
+  /** 关闭浮层后释放焦点，避免随后的空格重新激活刚关闭面板的入口按钮。 */
+  private releaseFocus(): void {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) active.blur();
+  }
+
+  private onChopBlocked = (payload: unknown): void => {
+    const source = typeof payload === 'object' && payload !== null ? (payload as { source?: unknown }).source : null;
+    if (source === 'auto') return;
+    this.showToast('桃露不足 · 点上方「桃」查看回气与获取途径', 'warn');
+    this.chargeBtnEl.classList.remove('bump');
+    void this.chargeBtnEl.offsetWidth;
+    this.chargeBtnEl.classList.add('bump');
+  };
+
+  private onChargeTick = (): void => {
+    this.updateChargeTempo();
+  };
+
+  private onToast = (payload: unknown): void => {
+    if (typeof payload !== 'object' || payload === null) return;
+    const { text, tone } = payload as { text?: unknown; tone?: unknown };
+    if (typeof text === 'string') this.showToast(text, tone === 'warn' ? 'warn' : 'reward');
+  };
+
+  private showToast(text: string, tone: 'reward' | 'warn' = 'reward'): void {
+    window.clearTimeout(this.hudToastTimer);
+    this.hudToastEl.textContent = text;
+    this.hudToastEl.classList.toggle('is-warn', tone === 'warn');
+    this.hudToastEl.hidden = false;
+    this.hudToastEl.style.animation = 'none';
+    void this.hudToastEl.offsetWidth;
+    this.hudToastEl.style.animation = '';
+    this.hudToastTimer = window.setTimeout(() => {
+      this.hudToastEl.hidden = true;
+    }, 2400);
+  }
+
+  private openChargePanel(): void {
+    this.closeGearDetail();
+    this.closeCharacterPanel();
+    this.closeStashPanel();
+    this.closeGuidePanel();
+    this.renderChargePanel();
+    this.chargePanelEl.hidden = false;
+  }
+
+  private closeChargePanel(): void {
+    this.chargePanelEl.hidden = true;
+    this.releaseFocus();
+  }
+
+  private renderChargePanel(): void {
+    const state = this.currentState;
+    if (!state) return;
+    const today = localDateKey();
+    const claimed = state.dailyDewDate === today;
+    const room = CHOP_CHARGE_CAP - state.chopCharges;
+    this.chargePanelCountEl.textContent = formatNumber(state.chopCharges);
+    this.chargeTowerCountEl.textContent = String(state.towerCleared);
+    this.dailyDewBtnEl.disabled = claimed || room <= 0;
+    this.dailyDewBtnEl.textContent = claimed ? '今日已领' : room <= 0 ? '桃露已满' : `领取 +${Math.min(DAILY_DEW_CHARGES, room)}`;
+    this.dailyDewBtnEl.title = claimed
+      ? '今日晨露已经领取，明日再来'
+      : room <= 0 ? '桃露已满，先砍几刀再来领取' : '每日可领一次；接近上限时按剩余空位折算';
+    this.buyChargeBtnEl.disabled = room < CHARGE_EXCHANGE_AMOUNT || state.essence < CHARGE_EXCHANGE_COST;
+    this.buyChargeBtnEl.textContent = room < CHARGE_EXCHANGE_AMOUNT
+      ? '桃露将满'
+      : state.essence < CHARGE_EXCHANGE_COST ? `灵髓不足 ${CHARGE_EXCHANGE_COST}` : `纳灵 +${CHARGE_EXCHANGE_AMOUNT}`;
+    this.buyChargeBtnEl.title = `消耗 ${CHARGE_EXCHANGE_COST} 灵髓换 ${CHARGE_EXCHANGE_AMOUNT} 次砍树机会`;
+    const multiCount = Math.min(5, Math.max(0, state.chopCharges));
+    this.multiChopBtnEl.disabled = multiCount <= 0 || state.autoChop;
+    this.multiChopBtnEl.textContent = multiCount > 0 ? (state.autoChop ? '自动中' : `连砍 ${multiCount} 次`) : '桃露不足';
+    this.multiChopBtnEl.title = state.autoChop ? '自动砍树进行中，关闭自动后可手动连砍' : '一键连续砍树（每 0.16 秒一刀），遇到掉宝选择、新录或祟试会自动停下';
+    this.updateChargeTempo();
+  }
+
+  private updateChargeTempo(): void {
+    const state = this.currentState;
+    if (!state) return;
+    const remaining = nextChopChargeMs(state, Date.now());
+    if (remaining === null) {
+      this.chargePanelTimerEl.textContent = '桃露已满 · 回气暂停';
+      this.chargeRegenFillEl.style.width = '100%';
+      return;
+    }
+    const totalSeconds = Math.max(0, Math.ceil(remaining / 1000));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    this.chargePanelTimerEl.textContent = `下一滴桃露 ${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')} 后`;
+    const progress = Math.max(0, Math.min(1, 1 - remaining / CHOP_CHARGE_INTERVAL_MS));
+    this.chargeRegenFillEl.style.width = `${Math.round(progress * 100)}%`;
+  }
+
+  private openDailyPanel(): void {
+    this.closeGearDetail();
+    this.closeCharacterPanel();
+    this.closeChargePanel();
+    this.closeStashPanel();
+    this.closeGuidePanel();
+    this.renderDailyPanel();
+    this.dailyPanelEl.hidden = false;
+  }
+
+  private closeDailyPanel(): void {
+    this.dailyPanelEl.hidden = true;
+    this.releaseFocus();
+  }
+
+  private maybeOpenGuideOnFirstRun(): void {
+    let seen = false;
+    try {
+      seen = localStorage.getItem(GUIDE_SEEN_KEY) === '1';
+    } catch {
+      seen = false;
+    }
+    if (!seen) this.openGuidePanel();
+  }
+
+  private openGuidePanel(): void {
+    if (this.revealOpen) return;
+    this.closeGearDetail();
+    this.closeCharacterPanel();
+    this.closeChargePanel();
+    this.closeDailyPanel();
+    this.closeStashPanel();
+    this.renderGuideAdvice(this.currentState);
+    this.guidePanelEl.hidden = false;
+  }
+
+  private closeGuidePanel(): void {
+    if (this.guidePanelEl.hidden) return;
+    this.guidePanelEl.hidden = true;
+    this.releaseFocus();
+    try {
+      localStorage.setItem(GUIDE_SEEN_KEY, '1');
+    } catch {
+      // 本地存储不可用时只在本次会话收起手札。
+    }
+  }
+
+  private renderGuideAdvice(state: GameState | null): void {
+    if (!state) {
+      this.guideAdviceEl.textContent = '先点中间的大斧砍树；掉落后在对比面板选「替换」穿上第一件遗物。';
+      return;
+    }
+    const hasGear = state.equipped.some(Boolean);
+    const unclaimed = DAILY_TASKS.some(
+      (task) => dailyTaskProgress(state, task) >= task.target && !isDailyTaskClaimed(state, task.id),
+    );
+    const need = cultivationRequired(state.realmLevel);
+    const readyToBreak = need !== null && state.cultivation >= need;
+    let advice: string;
+    if (!hasGear && state.chops === 0) {
+      advice = '先点中间的大斧砍树；掉落后在对比面板选「替换」穿上第一件遗物，再去顶部「修行」看看今日日课。';
+    } else if (!hasGear) {
+      advice = '掉落的遗物还在等你：点「替换」穿上第一件遗物；旧器会自动收进藏器匣。';
+    } else if (unclaimed) {
+      advice = '今日日课有奖励可领：点顶部「修行」条，逐项领取桃露与灵髓。';
+    } else if (readyToBreak) {
+      advice = '修为已满：点境界条右侧金色「渡劫」进入下一境界，四维与道行都会提升。';
+    } else if (state.chopCharges <= 0) {
+      advice = '桃露不足：点顶部「桃」查看回气倒计时、每日晨露与灵髓纳灵。';
+    } else if (state.stash.length > 0 && state.equipped.some((item) => !item)) {
+      advice = '藏器匣里有旧器可用：点「藏器匣」换装或分解；三套预设可保存不同流派。';
+    } else if (state.towerCleared === 0) {
+      advice = '器装已经上身：试试底部「祟试」第一层，首通送灵髓和桃露，层间还能三选一吉签。';
+    } else {
+      advice = '想继续变强：砍树换更高道行或流派的遗物，用灵髓养根、淬炼或洗炼；也可去「祟试」拿首通奖励。';
+    }
+    this.guideAdviceEl.textContent = advice;
+  }
+
+  private updateCoachTip(state: GameState): void {
+    const hasGear = state.equipped.some(Boolean);
+    const unclaimed = DAILY_TASKS.some(
+      (task) => dailyTaskProgress(state, task) >= task.target && !isDailyTaskClaimed(state, task.id),
+    );
+    const need = cultivationRequired(state.realmLevel);
+    const readyToBreak = need !== null && state.cultivation >= need;
+    let text: string;
+    let attention = false;
+    if (!hasGear && state.chops === 0) {
+      text = '点大斧砍树 · 每次耗 1 桃露，掉落后先择器';
+    } else if (!hasGear) {
+      text = '遗物已掉落 · 在对比面板点「替换」穿上';
+    } else if (unclaimed) {
+      text = '今日日课有奖可领 · 点顶部「修行」';
+      attention = true;
+    } else if (readyToBreak) {
+      text = '修为已满 · 点境界条右侧「渡劫」';
+      attention = true;
+    } else if (state.chopCharges <= 0) {
+      text = '桃露用尽 · 点顶部「桃」查看回气与获取';
+      attention = true;
+    } else if (state.stash.length > 0) {
+      text = `藏器匣有 ${state.stash.length} 件旧器 · 可换装或分解`;
+    } else {
+      text = '点树 / 空格 / 大斧砍树 · 每次耗 1 次桃露';
+    }
+    if (this.coachTipEl.textContent !== text) this.coachTipEl.textContent = text;
+    this.coachTipEl.classList.toggle('is-attention', attention);
+  }
+
+  private openStashPanel(): void {
+    if (this.revealOpen) return;
+    this.closeGearDetail();
+    this.closeCharacterPanel();
+    this.closeChargePanel();
+    this.closeDailyPanel();
+    this.closeStashPanel();
+    this.closeGuidePanel();
+    this.renderStashPanel();
+    this.stashPanelEl.hidden = false;
+  }
+
+  private closeStashPanel(): void {
+    this.stashPanelEl.hidden = true;
+    this.selectedStashIndex = null;
+    this.releaseFocus();
+  }
+
+  private renderStashPanel(): void {
+    const state = this.currentState;
+    if (!state) return;
+    const stash = state.stash;
+    if (this.selectedStashIndex !== null && this.selectedStashIndex >= stash.length) this.selectedStashIndex = null;
+    this.stashCountEl.textContent = String(stash.length);
+    this.stashCapacityEl.textContent = `${stash.length} / ${STASH_CAPACITY}`;
+
+    this.presetListEl.replaceChildren();
+    for (let index = 0; index < GEAR_PRESET_COUNT; index += 1) {
+      const preset = state.gearPresets[index] ?? null;
+      const card = document.createElement('div');
+      card.className = `preset-card${preset ? ' is-saved' : ''}`;
+      card.dataset.preset = String(index);
+      const top = document.createElement('div');
+      top.className = 'preset-top';
+      const name = document.createElement('b');
+      name.textContent = `预设 · ${GEAR_PRESET_NAMES[index] ?? index + 1}`;
+      const tag = document.createElement('span');
+      tag.textContent = preset ? '已存' : '空';
+      top.append(name, tag);
+      const meta = document.createElement('div');
+      meta.className = 'preset-meta';
+      if (preset) {
+        const count = preset.equipped.filter(Boolean).length;
+        const power = totalPower(preset.equipped, preset.tempers, state.realmLevel);
+        const temperSum = preset.tempers.reduce((sum, value) => sum + value, 0);
+        meta.textContent = `${count}/12 件 · 道行 ${formatNumber(power)} · 器阶合计 ${temperSum}`;
+      } else {
+        meta.textContent = '还没有存入器装';
+      }
+      const actions = document.createElement('div');
+      actions.className = 'preset-actions';
+      const primary = document.createElement('button');
+      primary.type = 'button';
+      primary.className = `preset-action ${preset ? 'preset-action--gold' : 'preset-action--save'}`;
+      primary.dataset.preset = String(index);
+      primary.dataset.presetAction = preset ? 'apply' : 'save';
+      primary.textContent = preset ? '穿戴' : '存入当前';
+      actions.append(primary);
+      if (preset) {
+        const overwrite = document.createElement('button');
+        overwrite.type = 'button';
+        overwrite.className = 'preset-action preset-action--ghost';
+        overwrite.dataset.preset = String(index);
+        overwrite.dataset.presetAction = 'save';
+        overwrite.textContent = '覆盖';
+        overwrite.title = '用当前器装与器阶覆盖此预设';
+        actions.append(overwrite);
+      }
+      card.append(top, meta, actions);
+      this.presetListEl.append(card);
+    }
+
+    this.stashListEl.replaceChildren();
+    this.stashEmptyEl.hidden = stash.length > 0;
+    stash.forEach((item, index) => {
+      const quality = QUALITIES[item.qualityIndex];
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `stash-item${this.selectedStashIndex === index ? ' is-selected' : ''}`;
+      button.dataset.stashIndex = String(index);
+      button.style.setProperty('--q', quality.color);
+      const glyph = document.createElement('span');
+      glyph.className = 'stash-item-glyph';
+      glyph.textContent = SLOTS[item.slotId]?.glyph ?? '器';
+      const info = document.createElement('span');
+      info.className = 'stash-item-info';
+      const name = document.createElement('b');
+      name.textContent = item.name;
+      const meta = document.createElement('span');
+      meta.textContent = `${quality.name}品 · ${formatNumber(effectiveItemPower(item, state.tempers[item.slotId] ?? 0))} 道`;
+      info.append(name, meta);
+      button.append(glyph, info);
+      this.stashListEl.append(button);
+    });
+
+    const selected = this.selectedStashIndex !== null ? stash[this.selectedStashIndex] ?? null : null;
+    if (!selected) {
+      this.stashDetailTextEl.textContent = stash.length > 0 ? '选择一件藏器查看' : '藏器匣还空着。';
+      this.stashEquipBtn.disabled = true;
+      this.stashDismantleBtn.disabled = true;
+      this.stashEquipBtn.textContent = '换装';
+      this.stashDismantleBtn.textContent = '分解';
+      return;
+    }
+    const current = state.equipped[selected.slotId] ?? null;
+    const quality = QUALITIES[selected.qualityIndex];
+    const slotName = SLOTS[selected.slotId]?.label ?? '器位';
+    const rune = runeByItem(selected);
+    const essenceBonus = equipmentEffects(state.equipped).essenceBonus;
+    const essence = Math.max(1, Math.round(Math.max(1, Math.round(selected.power * 0.12)) * (1 + essenceBonus)));
+    this.stashDetailTextEl.textContent = [
+      `${quality.name}品 · ${selected.name} · ${slotName} · 道行 ${formatNumber(effectiveItemPower(selected, state.tempers[selected.slotId] ?? 0))} · 器纹 ${rune.name}`,
+      current ? `当前器位：${current.name}${current.locked ? '（护纹锁定）' : ''}` : '当前器位为空',
+    ].join('\n');
+    this.stashEquipBtn.textContent = current?.locked ? '护纹锁定' : current ? '换装（交换）' : '收入器位';
+    this.stashEquipBtn.disabled = Boolean(current?.locked);
+    this.stashDismantleBtn.textContent = `分解 · 灵髓 +${formatNumber(essence)}`;
+    this.stashDismantleBtn.disabled = false;
+  }
+
+  private updateDailyBar(state: GameState): void {
+    const total = DAILY_TASKS.length;
+    let completed = 0;
+    let claimed = 0;
+    for (const task of DAILY_TASKS) {
+      if (dailyTaskProgress(state, task) >= task.target) completed += 1;
+      if (isDailyTaskClaimed(state, task.id)) claimed += 1;
+    }
+    this.dailyBadgeEl.textContent = `${claimed}/${total}`;
+    this.dailySummaryEl.textContent = claimed >= total
+      ? '今日修行圆满 · 明日再来'
+      : `今日修行 · 已完成 ${completed}/${total} · 点此领取桃露与灵髓`;
+    this.dailyBtnEl.classList.toggle('is-all-claimed', claimed >= total);
+    this.dailyBtnEl.title = `今日修行：完成 ${completed}/${total}，已领 ${claimed}/${total}`;
+    if (!this.dailyPanelEl.hidden) this.renderDailyPanel();
+  }
+
+  private renderDailyPanel(): void {
+    const state = this.currentState;
+    if (!state) return;
+    this.dailyTasksEl.replaceChildren();
+    let claimedCount = 0;
+    for (const task of DAILY_TASKS) {
+      const progress = dailyTaskProgress(state, task);
+      const complete = progress >= task.target;
+      const claimed = isDailyTaskClaimed(state, task.id);
+      if (claimed) claimedCount += 1;
+
+      const row = document.createElement('div');
+      row.className = `daily-task${complete ? ' is-complete' : ''}${claimed ? ' is-claimed' : ''}`;
+      row.dataset.task = String(task.id);
+      const glyph = document.createElement('span');
+      glyph.className = 'daily-glyph';
+      glyph.textContent = task.glyph;
+      glyph.setAttribute('aria-hidden', 'true');
+      const info = document.createElement('div');
+      info.className = 'daily-info';
+      const topline = document.createElement('div');
+      topline.className = 'daily-topline';
+      const title = document.createElement('b');
+      title.className = 'daily-title';
+      title.textContent = task.title;
+      const desc = document.createElement('span');
+      desc.className = 'daily-desc';
+      desc.textContent = task.desc;
+      const count = document.createElement('span');
+      count.className = `daily-count${complete ? ' is-complete' : ''}`;
+      count.textContent = `${progress} / ${task.target}`;
+      topline.append(title, desc, count);
+      const rewards = document.createElement('div');
+      rewards.className = 'daily-rewards';
+      for (const text of [`桃露 +${task.rewardCharges}`, `灵髓 +${task.rewardEssence}`]) {
+        const reward = document.createElement('span');
+        reward.className = 'daily-reward';
+        reward.textContent = text;
+        rewards.append(reward);
+      }
+      info.append(topline, rewards);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `charge-act daily-claim${claimed ? ' is-claimed' : ''}`;
+      button.dataset.task = String(task.id);
+      button.disabled = !complete || claimed;
+      button.textContent = claimed ? '已领' : complete ? '领取' : '未完成';
+      row.append(glyph, info, button);
+      this.dailyTasksEl.append(row);
+    }
+    this.dailyProgressEl.textContent = `${claimedCount} / ${DAILY_TASKS.length}`;
+  }
+
+  private onChopResult = (result: ChopResult): void => {
+    this.applyState(result.state, true);
+    if (!result.drop) return;
+
+    this.appendLog(result, result.drop);
+    if (result.outcome !== 'duplicate') {
+      this.flashGearCell(result.drop.slotId);
+    }
+  };
+
+  private onDropChoice = (payload: DropChoicePayload): void => {
+    const item = payload.item;
+    const quality = QUALITIES[item.qualityIndex];
+    const temper = this.currentState?.tempers[item.slotId] ?? 0;
+    this.closeGearDetail();
+    this.closeCharacterPanel();
+    this.closeChargePanel();
+    this.closeDailyPanel();
+    this.closeStashPanel();
+    this.closeGuidePanel();
+    this.dropChoiceEl.style.setProperty('--q', quality.color);
+    this.dropChoiceEl.classList.toggle('is-rare', quality.reveal);
+    this.dropChoiceQualityEl.textContent = `${quality.name}品`;
+    this.dropChoiceNameEl.textContent = item.name;
+    const delta = payload.powerOnEquip - payload.powerBefore;
+    this.dropChoiceDeltaEl.textContent = `道行 ${delta >= 0 ? '+' : ''}${formatNumber(delta)}`;
+    this.dropChoiceDeltaEl.classList.toggle('is-down', delta < 0);
+    this.dropChoiceGlyphEl.textContent = SLOTS[item.slotId].glyph;
+    this.dropChoiceSubEl.textContent = `${SLOTS[item.slotId].label} · 道行 ${formatNumber(item.power)}${temper > 0 ? ` · 器阶 +${temper}` : ''}`;
+
+    const candidateStats = effectiveItemStats(item, temper);
+    const currentStats = payload.current ? effectiveItemStats(payload.current, temper) : null;
+    this.dropChoiceStatsEl.replaceChildren();
+    const primaryGrid = document.createElement('div');
+    primaryGrid.className = 'choice-primary-grid';
+    const primaryDefs: Array<[PrimaryAttr, string]> = [
+      ['attack', '攻击'],
+      ['hp', '生命'],
+      ['defense', '防御'],
+      ['agility', '敏捷'],
+    ];
+    for (const [key, label] of primaryDefs) {
+      const row = document.createElement('div');
+      row.className = 'choice-stat';
+      const nameEl = document.createElement('span');
+      nameEl.textContent = label;
+      const valueEl = document.createElement('b');
+      valueEl.textContent = formatNumber(candidateStats[key]);
+      const diff = candidateStats[key] - (currentStats?.[key] ?? 0);
+      const diffEl = document.createElement('em');
+      if (!currentStats) diffEl.textContent = '新';
+      else if (diff > 0) diffEl.textContent = `↑${formatNumber(diff)}`;
+      else if (diff < 0) diffEl.textContent = `↓${formatNumber(Math.abs(diff))}`;
+      else diffEl.textContent = '—';
+      diffEl.className = diff > 0 ? 'is-up' : diff < 0 ? 'is-down' : 'is-even';
+      row.append(nameEl, valueEl, diffEl);
+      primaryGrid.append(row);
+    }
+    this.dropChoiceStatsEl.append(primaryGrid);
+    const chips = document.createElement('div');
+    chips.className = 'choice-battle-chips';
+    for (const def of BATTLE_STATS) {
+      const value = candidateStats[def.id];
+      const oldValue = currentStats?.[def.id] ?? 0;
+      if (value <= 0 && oldValue <= 0) continue;
+      const chip = document.createElement('span');
+      chip.className = `choice-battle-chip${value < oldValue ? ' is-down' : value > oldValue ? ' is-up' : ''}`;
+      chip.textContent = value > 0
+        ? `${def.name} +${formatRatePercent(value)}`
+        : `${def.name} —`;
+      chips.append(chip);
+    }
+    if (chips.childElementCount > 0) this.dropChoiceStatsEl.append(chips);
+
+    const rune = runeByItem(item);
+    this.dropChoiceRuneEl.textContent = `器纹 · ${rune.name}：${runeSummary(item.rune, item.qualityIndex)}`;
+    const countsBefore = runeCounts(payload.state.equipped);
+    const countsAfter = { ...countsBefore };
+    if (payload.canEquip && payload.current) {
+      countsAfter[payload.current.rune] = Math.max(0, countsAfter[payload.current.rune] - 1);
+    }
+    if (payload.canEquip) countsAfter[item.rune] += 1;
+    const schoolNotes: string[] = [];
+    const oldRune = payload.current?.rune;
+    if (payload.canEquip && oldRune && oldRune !== item.rune) {
+      const oldName = RUNES.find((entry) => entry.id === oldRune)?.name ?? oldRune;
+      const tierBeforeOld = runeResonanceTier(countsBefore[oldRune]);
+      const tierAfterOld = runeResonanceTier(countsAfter[oldRune]);
+      if (tierAfterOld < tierBeforeOld) {
+        schoolNotes.push(`失去「${oldName}·${RUNE_SCHOOL_NAMES[oldRune]}」：${runeSchoolEffectSummary(oldRune, countsBefore[oldRune])}`);
+      }
+    }
+    const tierBeforeNew = runeResonanceTier(countsBefore[item.rune]);
+    const tierAfterNew = runeResonanceTier(countsAfter[item.rune]);
+    if (payload.canEquip && tierAfterNew > tierBeforeNew) {
+      schoolNotes.push(`点亮「${rune.name}·${RUNE_SCHOOL_NAMES[item.rune]}」：${runeSchoolEffectSummary(item.rune, countsAfter[item.rune])}`);
+    }
+    if (schoolNotes.length === 0) {
+      const activeSchool = runeSchoolEffectSummary(item.rune, countsBefore[item.rune]);
+      if (activeSchool) {
+        schoolNotes.push(`${rune.name} ${countsBefore[item.rune]} 件 · 已悟「${RUNE_SCHOOL_NAMES[item.rune]}」：${activeSchool}`);
+      } else {
+        const nextAt = nextRuneResonanceAt(countsBefore[item.rune]);
+        schoolNotes.push(`${rune.name} ${countsBefore[item.rune]} 件 · 再 ${Math.max(0, (nextAt ?? countsBefore[item.rune]) - countsBefore[item.rune])} 件悟「${RUNE_SCHOOL_NAMES[item.rune]}」`);
+      }
+    }
+    this.dropChoiceSchoolEl.textContent = `流派 · ${schoolNotes.join('；')}`;
+    this.dropChoiceSchoolEl.classList.toggle('is-up', schoolNotes.some((note) => note.startsWith('点亮')));
+    this.dropChoiceCurrentEl.textContent = payload.current
+      ? `当前器位：${payload.current.name}（${QUALITIES[payload.current.qualityIndex].name}品 · 道行 ${formatNumber(effectiveItemPower(payload.current, temper))}）${payload.current.locked ? ' · 已护纹' : ''}`
+      : '当前器位：尚未得遗物';
+    const stashCount = payload.stashCount ?? 0;
+    const stashFullReplace = Boolean(payload.current) && payload.canEquip && !payload.willStashOld;
+    this.dropChoiceStashEl.textContent = !payload.current
+      ? '空器位 · 直接收入器位，不占藏器匣'
+      : !payload.canEquip
+        ? '护纹锁定 · 不能替换，只能分解新器'
+        : payload.willStashOld
+          ? `旧器归匣 · 替换后旧器自动收入藏器匣（${stashCount} / ${STASH_CAPACITY}）`
+          : `藏器匣已满（${stashCount} / ${STASH_CAPACITY}）· 替换时旧器自动分解，灵髓 +${formatNumber(payload.overflowEssence ?? 0)}`;
+    this.dropChoiceStashEl.classList.toggle('is-warn', stashFullReplace);
+    this.dropChoiceStashEl.classList.toggle('is-stash', Boolean(payload.current) && payload.canEquip && Boolean(payload.willStashOld));
+    this.dropChoiceEssenceEl.textContent = `灵髓 +${formatNumber(payload.essenceOnDismantle)}`;
+    this.dropChoiceEquipBtn.disabled = !payload.canEquip;
+    this.dropChoiceEquipBtn.classList.toggle('is-ready', payload.canEquip);
+    this.dropChoiceEquipLabelEl.textContent = payload.canEquip ? (payload.current ? '入藏替旧' : '收入器位') : '已护纹锁定';
+    this.dropChoiceEquipBtn.title = payload.canEquip ? '用这件遗物替换当前器位的遗物' : '当前遗物已护纹，不能替换';
+    this.dropChoiceEl.hidden = false;
+  };
+
+  private onDropResolved = (result: ChopResult): void => {
+    if (!result.drop) return;
+    this.closeDropChoice();
+    this.applyState(result.state, true);
+    this.appendLog(result, result.drop);
+    if (result.outcome !== 'duplicate') {
+      this.flashGearCell(result.drop.slotId);
+    }
+  };
+
+  private closeDropChoice(): void {
+    this.dropChoiceEl.hidden = true;
+    this.dropChoiceEl.classList.remove('is-rare');
+    this.releaseFocus();
+  }
+
+  private onRootUpgraded = (payload: RootUpgradedPayload): void => {
+    this.applyState(payload.state, false);
+    this.rootBlockEl.classList.remove('flash');
+    void this.rootBlockEl.offsetWidth;
+    this.rootBlockEl.classList.add('flash');
+    if (payload.chopChargesGain > 0) {
+      this.showToast(`养根晋阶 · 砍树次数 +${payload.chopChargesGain}`);
+    }
+  };
+
+  private renderRealm(state: GameState): void {
+    const realm = realmDefAt(state.realmLevel);
+    const required = cultivationRequired(state.realmLevel);
+    const isMax = required === null;
+    const ready = required !== null && state.cultivation >= required;
+    const ratio = required === null ? 1 : Math.min(1, Math.max(0, state.cultivation / Math.max(1, required)));
+    this.realmNameEl.textContent = realm.name;
+    this.cultivationFillEl.style.width = `${Math.round(ratio * 100)}%`;
+    this.cultivationCountEl.textContent = isMax ? '道法圆满' : `${state.cultivation} / ${required}`;
+    this.cultivationBarEl.setAttribute('aria-valuemin', '0');
+    this.cultivationBarEl.setAttribute('aria-valuemax', isMax ? '0' : String(required));
+    this.cultivationBarEl.setAttribute('aria-valuenow', String(state.cultivation));
+    this.breakthroughBtnEl.disabled = !ready;
+    this.breakthroughBtnEl.textContent = isMax ? '已证真仙' : '渡劫';
+    this.realmStripEl.classList.toggle('is-ready', ready);
+    this.realmStripEl.classList.toggle('is-max', isMax);
+    const bonus = realmStatBonus(state.realmLevel);
+    const nextRealm = isMax ? null : REALMS[state.realmLevel + 1] ?? null;
+    this.realmStripEl.title = [
+      `当前境界：${realm.name} · ${realm.title}`,
+      isMax ? '修为已圆满，已证真仙。' : `修为：${state.cultivation} / ${required}；渡劫后进入「${nextRealm?.name ?? ''} · ${nextRealm?.title ?? ''}」`,
+      `已累计境界加成：攻击 +${bonus.attack} · 生命 +${bonus.hp} · 防御 +${bonus.defense} · 敏捷 +${bonus.agility} · 道行 +${bonus.power}`,
+      nextRealm ? `本次渡劫奖励：桃露 +${nextRealm.rewardCharges} · 灵髓 +${nextRealm.rewardEssence}` : '',
+      '修为来源：每次有效砍树 +1；每次掉宝结算 +(2 + 品质档位)；每次祟试胜利 +(6 + 层数 × 2)。',
+      '修为满后点击「渡劫」；渡劫必定成功，不扣桃露与灵髓。',
+    ].filter(Boolean).join('\n');
+  }
+
+  private onBreakthrough = (payload: BreakthroughPayload): void => {
+    this.applyState(payload.state, true);
+    this.breakthroughRealmEl.textContent = payload.realmName;
+    this.breakthroughTitleEl.textContent = payload.realmTitle;
+    const rewards: string[] = [];
+    if (payload.rewardEssence > 0) rewards.push(`灵髓 +${payload.rewardEssence}`);
+    if (payload.rewardCharges > 0) rewards.push(`桃露 +${payload.rewardCharges}`);
+    this.breakthroughRewardEl.textContent = `境界突破 · 四维与道行提升${rewards.length > 0 ? ` · ${rewards.join(' · ')}` : ''}`;
+    window.clearTimeout(this.breakthroughTimer);
+    this.breakthroughOverlayEl.hidden = false;
+    this.breakthroughOverlayEl.style.animation = 'none';
+    void this.breakthroughOverlayEl.offsetWidth;
+    this.breakthroughOverlayEl.style.animation = '';
+    this.breakthroughTimer = window.setTimeout(() => {
+      this.breakthroughOverlayEl.hidden = true;
+    }, 1880);
+  };
+
+  private onGearGridClick = (event: MouseEvent): void => {
+    if (!(event.target instanceof Element)) return;
+    const cell = event.target.closest<HTMLElement>('.gear-cell');
+    if (!cell) return;
+    const slotId = Number(cell.dataset.slot);
+    if (!Number.isInteger(slotId)) return;
+    const item = this.currentState?.equipped[slotId] ?? null;
+    if (!item) return;
+    this.tap();
+    this.openGearDetail(slotId);
+  };
+
+  private openGearDetail(slotId: number): void {
+    this.closeCharacterPanel();
+    this.closeStashPanel();
+    this.closeGuidePanel();
+    this.selectedSlot = slotId;
+    this.gearDetailEl.hidden = false;
+    this.renderGearDetail();
+  }
+
+  private closeGearDetail(): void {
+    this.selectedSlot = null;
+    this.gearDetailEl.hidden = true;
+    this.releaseFocus();
+  }
+
+  private openCharacterPanel(): void {
+    if (this.revealOpen) return;
+    this.closeGearDetail();
+    this.closeStashPanel();
+    this.closeGuidePanel();
+    this.characterPanelEl.hidden = false;
+  }
+
+  private closeCharacterPanel(): void {
+    this.characterPanelEl.hidden = true;
+    this.releaseFocus();
+  }
+
+  private onTrialStarted = (payload: TrialStartedPayload): void => {
+    window.clearTimeout(this.trialTimer);
+    this.trialTimer = 0;
+    this.activeTrial = payload;
+    this.trialEventIndex = 0;
+    this.trialPlaybackDone = false;
+    this.trialEventDelay = payload.result.events.length > 32 ? 300 : 420;
+    // 首通奖励已经由控制器入账；在这里同步到背后的面板，关掉祟试后即是新进度。
+    this.applyState(payload.state, false);
+
+    byId('trial-floor-label').textContent = `第 ${payload.floorNumber} 层 / 共 ${payload.totalFloors} 层`;
+    byId('trial-reward').textContent = formatNumber(payload.floor.reward);
+    this.trialBoonOverlayEl.hidden = true;
+    this.renderTrialBoons(payload.boons);
+    byId('trial-next').textContent = '下一层';
+    this.renderTrialUnit('player', payload.player, payload.result.playerMaxHp);
+    this.renderTrialUnit('enemy', payload.enemy, payload.result.enemyMaxHp);
+    this.applyTrialHp(payload.result.playerMaxHp, payload.result.playerMaxHp, payload.result.enemyMaxHp, payload.result.enemyMaxHp);
+    byId('trial-round').textContent = '第 1 回合';
+    byId('trial-tip').textContent = '祟气涌动，自动过招中…';
+    this.trialPanelEl.querySelectorAll('.trial-float').forEach((el) => el.remove());
+    byId('trial-result').hidden = true;
+    byId('trial-result').classList.remove('is-defeat');
+    byId('trial-result-seal').textContent = '胜';
+    byId<HTMLButtonElement>('trial-skip').hidden = false;
+    byId<HTMLButtonElement>('trial-done').hidden = true;
+    byId<HTMLButtonElement>('trial-retry').hidden = true;
+    byId<HTMLButtonElement>('trial-next').hidden = true;
+
+    const log = byId('trial-log');
+    log.replaceChildren();
+    this.appendTrialLog('卷首', `祟试启 · ${payload.floor.hint}`, 'intro');
+    this.trialPanelEl.hidden = false;
+    this.trialTimer = window.setTimeout(() => this.playNextTrialEvent(), 520);
+  };
+
+  private renderTrialUnit(side: 'player' | 'enemy', unit: TrialStartedPayload['player'], maxHp: number): void {
+    const prefix = `trial-${side}`;
+    const sideEl = byId(`${prefix}-side`);
+    sideEl.style.setProperty('--unit-color', unit.color);
+    sideEl.classList.remove('is-acting', 'is-hit', 'is-dodging', 'is-stunned', 'is-enraged');
+    byId(`${prefix}-name`).textContent = unit.name;
+    byId(`${prefix}-title`).textContent = unit.title;
+    byId(`${prefix}-glyph`).textContent = unit.glyph;
+    byId(`${prefix}-hp-max`).textContent = formatNumber(maxHp);
+    byId(`${prefix}-atk`).textContent = formatNumber(unit.stats.attack);
+    byId(`${prefix}-def`).textContent = formatNumber(unit.stats.defense);
+    byId(`${prefix}-agi`).textContent = formatNumber(unit.stats.agility);
+  }
+
+  private applyTrialHp(playerHp: number, playerMaxHp: number, enemyHp: number, enemyMaxHp: number): void {
+    byId('trial-player-hp').textContent = formatNumber(Math.max(0, playerHp));
+    byId('trial-enemy-hp').textContent = formatNumber(Math.max(0, enemyHp));
+    byId('trial-player-hp-max').textContent = formatNumber(playerMaxHp);
+    byId('trial-enemy-hp-max').textContent = formatNumber(enemyMaxHp);
+    const playerPercent = Math.max(0, Math.min(100, (playerHp / Math.max(1, playerMaxHp)) * 100));
+    const enemyPercent = Math.max(0, Math.min(100, (enemyHp / Math.max(1, enemyMaxHp)) * 100));
+    byId('trial-player-hpbar').style.width = `${playerPercent}%`;
+    byId('trial-enemy-hpbar').style.width = `${enemyPercent}%`;
+    byId('trial-player-hpbar').classList.toggle('is-low', playerPercent <= 30);
+    byId('trial-enemy-hpbar').classList.toggle('is-low', enemyPercent <= 30);
+  }
+
+  private appendTrialLog(round: string, text: string, kind = ''): void {
+    const log = byId('trial-log');
+    const line = document.createElement('div');
+    line.className = `trial-log-line${kind ? ` trial-log-line--${kind}` : ''}`;
+    const roundSpan = document.createElement('span');
+    roundSpan.className = 'trial-log-round';
+    roundSpan.textContent = round;
+    const textSpan = document.createElement('span');
+    textSpan.textContent = text;
+    line.append(roundSpan, textSpan);
+    log.prepend(line);
+    while (log.children.length > 3) log.lastElementChild?.remove();
+  }
+
+  private rebuildTrialLogTail(payload: TrialStartedPayload): void {
+    const log = byId('trial-log');
+    log.replaceChildren();
+    this.appendTrialLog('卷首', `祟试启 · ${payload.floor.hint}`, 'intro');
+    for (const event of payload.result.events.slice(-3)) {
+      this.appendTrialLog(`第${event.round}回合`, event.text, event.kind);
+    }
+  }
+
+  private flashTrialClass(el: HTMLElement, className: string, duration: number): void {
+    el.classList.remove(className);
+    void el.offsetWidth;
+    el.classList.add(className);
+    window.setTimeout(() => el.classList.remove(className), duration);
+  }
+
+  private spawnTrialFloat(sideEl: HTMLElement, text: string, modifier = ''): void {
+    const float = document.createElement('span');
+    float.className = `trial-float${modifier ? ` trial-float--${modifier}` : ''}`;
+    float.textContent = text;
+    sideEl.append(float);
+    window.setTimeout(() => float.remove(), 940);
+  }
+
+  private renderTrialEvent(event: TrialEvent, payload: TrialStartedPayload): void {
+    const playerSide = byId('trial-player-side');
+    const enemySide = byId('trial-enemy-side');
+    const sideOf = (actor: TrialEvent['source']): HTMLElement => (actor === 'player' ? playerSide : enemySide);
+    const sourceSide = sideOf(event.source);
+    const targetSide = sideOf(event.target);
+    byId('trial-round').textContent = `第 ${event.round} 回合`;
+
+    if (event.kind === 'phase') {
+      this.flashTrialClass(sourceSide, 'is-acting', 420);
+      sourceSide.classList.add('is-enraged');
+      if (event.damage > 0) byId('trial-enemy-atk').textContent = formatNumber(event.damage);
+      this.spawnTrialFloat(sourceSide, '狂祟', 'phase');
+      audio.playTrialHit(true, true);
+      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
+      this.appendTrialLog(`第${event.round}回合`, event.text, 'phase');
+      return;
+    }
+    if (event.kind === 'stunned') {
+      this.flashTrialClass(sourceSide, 'is-stunned', 360);
+      this.spawnTrialFloat(sourceSide, '击晕', 'stun');
+      audio.playClick();
+    } else if (event.kind === 'dodge') {
+      this.flashTrialClass(sourceSide, 'is-acting', 260);
+      this.flashTrialClass(targetSide, 'is-dodging', 360);
+      this.spawnTrialFloat(targetSide, '闪避', 'dodge');
+      audio.playClick();
+    } else {
+      this.flashTrialClass(sourceSide, 'is-acting', 260);
+      this.flashTrialClass(targetSide, 'is-hit', 360);
+      const prefix = event.kind === 'combo' ? '连击 ' : event.kind === 'counter' ? '反击 ' : '';
+      const critText = event.crit ? '暴击 ' : '';
+      this.spawnTrialFloat(targetSide, `${prefix}${critText}-${formatNumber(event.damage)}`, event.crit ? 'crit' : event.kind === 'attack' ? '' : 'special');
+      if (event.heal > 0) this.spawnTrialFloat(sourceSide, `+${formatNumber(event.heal)}`, 'heal');
+      audio.playTrialHit(event.crit, event.kind !== 'attack');
+    }
+    this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
+    this.appendTrialLog(`第${event.round}回合`, event.text, event.kind);
+  }
+
+  private playNextTrialEvent(): void {
+    const payload = this.activeTrial;
+    if (!payload) return;
+    if (this.trialEventIndex >= payload.result.events.length) {
+      this.finishTrialPlayback();
+      return;
+    }
+    const event = payload.result.events[this.trialEventIndex];
+    this.trialEventIndex += 1;
+    this.renderTrialEvent(event, payload);
+    const delay = event.kind === 'stunned' ? Math.min(this.trialEventDelay, 360) : this.trialEventDelay;
+    if (this.trialEventIndex >= payload.result.events.length) {
+      this.trialTimer = window.setTimeout(() => this.finishTrialPlayback(), delay + 180);
+    } else {
+      this.trialTimer = window.setTimeout(() => this.playNextTrialEvent(), delay);
+    }
+  }
+
+  private skipTrialPlayback(): void {
+    const payload = this.activeTrial;
+    if (!payload || this.trialPlaybackDone) return;
+    window.clearTimeout(this.trialTimer);
+    this.trialTimer = 0;
+    this.trialEventIndex = payload.result.events.length;
+    this.rebuildTrialLogTail(payload);
+    this.finishTrialPlayback();
+  }
+
+  private finishTrialPlayback(): void {
+    const payload = this.activeTrial;
+    if (!payload) return;
+    window.clearTimeout(this.trialTimer);
+    this.trialTimer = 0;
+    this.trialPlaybackDone = true;
+    const { result } = payload;
+    this.applyTrialHp(result.playerHp, result.playerMaxHp, result.enemyHp, result.enemyMaxHp);
+    byId('trial-round').textContent = result.timedOut ? '劫数已尽' : `第 ${result.rounds} 回合`;
+    const resultEl = byId('trial-result');
+    resultEl.hidden = false;
+    resultEl.classList.toggle('is-defeat', !result.victory);
+    byId('trial-result-seal').textContent = result.victory ? '胜' : '败';
+    const finalVictory = result.victory && payload.firstClear && payload.state.towerCleared >= payload.totalFloors;
+    byId('trial-result-title').textContent = result.victory
+      ? finalVictory
+        ? '镇祟塔圆满'
+        : '祟退'
+      : result.timedOut
+        ? '劫数已尽'
+        : '力有不逮';
+    const trialChargeReward = payload.chopChargesGain > 0 ? ` · 砍树次数 +${payload.chopChargesGain}` : '';
+    byId('trial-result-reward').textContent = result.victory
+      ? payload.firstClear
+        ? `首胜 · 灵髓 +${formatNumber(payload.reward)}${trialChargeReward}`
+        : '此层已净 · 再战无首胜'
+      : '未伤根本 · 可整备后再来';
+    byId('trial-tip').textContent = result.victory
+      ? payload.hasNextFloor
+        ? '祟气暂退。可择一吉签往下一层，或收下奖励。'
+        : '十层皆净，镇祟塔圆满。可收下奖励。'
+      : '未能破关。可再试一次，或退下整备。';
+    byId<HTMLButtonElement>('trial-skip').hidden = true;
+    const done = byId<HTMLButtonElement>('trial-done');
+    done.hidden = false;
+    done.textContent = result.victory ? '收下' : '退下';
+    byId<HTMLButtonElement>('trial-retry').hidden = result.victory;
+    byId<HTMLButtonElement>('trial-next').hidden = !(result.victory && payload.firstClear && payload.hasNextFloor);
+    byId('trial-next').textContent = result.victory && payload.firstClear && payload.hasNextFloor ? '择签 · 下一层' : '下一层';
+    audio.playTrialResult(result.victory);
+  }
+
+  private closeTrialPanel(): void {
+    const hadActiveTrial = this.activeTrial !== null;
+    window.clearTimeout(this.trialTimer);
+    this.trialTimer = 0;
+    this.activeTrial = null;
+    this.trialEventIndex = 0;
+    this.trialPlaybackDone = false;
+    this.trialPanelEl.hidden = true;
+    this.trialBoonOverlayEl.hidden = true;
+    this.releaseFocus();
+    this.trialPanelEl.querySelectorAll('.trial-float').forEach((el) => el.remove());
+    byId('trial-result').hidden = true;
+    if (hadActiveTrial) bus.emit(EVENTS.uiTrialClosed);
+  }
+
+  private retryTrial(): void {
+    if (!this.activeTrial) return;
+    this.closeTrialPanel();
+    bus.emit(EVENTS.uiStartTrial);
+  }
+
+  private nextTrial(): void {
+    if (!this.activeTrial) return;
+    if (!this.trialPlaybackDone || !this.activeTrial.result.victory || !this.activeTrial.firstClear || !this.activeTrial.hasNextFloor) return;
+    this.openTrialBoons();
+  }
+
+  private renderTrialBoons(boons: TrialStartedPayload['boons']): void {
+    this.trialBoonsEl.replaceChildren();
+    if (!boons || boons.length === 0) {
+      this.trialBoonsEl.hidden = true;
+      return;
+    }
+    this.trialBoonsEl.hidden = false;
+    for (const def of TRIAL_BOONS) {
+      const count = boons.filter((id) => id === def.id).length;
+      if (count <= 0) continue;
+      const chip = document.createElement('span');
+      chip.className = 'trial-boon-chip';
+      chip.title = `${def.title} · ${def.desc}`;
+      chip.textContent = `${def.glyph} ${def.name}${count > 1 ? ` ×${count}` : ''}`;
+      this.trialBoonsEl.append(chip);
+    }
+  }
+
+  private openTrialBoons(): void {
+    this.trialBoonOptionsEl.replaceChildren();
+    for (const def of TRIAL_BOONS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'trial-boon-option';
+      button.dataset.boon = def.id;
+      button.innerHTML = [
+        '<span class="trial-boon-glyph" aria-hidden="true"></span>',
+        '<span class="trial-boon-info">',
+        '<span class="trial-boon-head"><b></b><em></em></span>',
+        '<span class="trial-boon-desc"></span>',
+        '</span>',
+      ].join('');
+      button.querySelector('.trial-boon-glyph')!.textContent = def.glyph;
+      button.querySelector('.trial-boon-head b')!.textContent = def.name;
+      button.querySelector('.trial-boon-head em')!.textContent = def.title;
+      button.querySelector('.trial-boon-desc')!.textContent = def.desc;
+      this.trialBoonOptionsEl.append(button);
+    }
+    this.trialBoonOverlayEl.hidden = false;
+  }
+
+  private renderGearDetail(): void {
+    const state = this.currentState;
+    if (this.selectedSlot === null || !state) return;
+    const slotId = this.selectedSlot;
+    const item = state.equipped[slotId] ?? null;
+    if (!item) {
+      this.closeGearDetail();
+      return;
+    }
+
+    const quality = QUALITIES[item.qualityIndex];
+    const temper = clampTemperLevel(state.tempers[slotId] ?? 0);
+    const rune = runeByItem(item);
+    const cost = temperCost(temper);
+    this.gearDetailEl.style.setProperty('--q', quality.color);
+    this.detailGlyphEl.textContent = SLOTS[slotId].glyph;
+    this.detailNameEl.textContent = item.name;
+    this.detailMetaEl.textContent = `${quality.name}品 · ${SLOTS[slotId].label} · 基础道行 ${formatNumber(item.power)}`;
+    this.detailPowerEl.textContent = formatNumber(effectiveItemPower(item, temper));
+    this.detailRuneGlyphEl.textContent = rune.glyph;
+    this.detailRuneNameEl.textContent = rune.name;
+    this.detailRuneDescEl.textContent = runeSummary(item.rune, item.qualityIndex);
+    const locked = item.locked === true;
+    const refineCost = runeRefineCost(item.qualityIndex);
+    this.detailRuneCostEl.textContent = `灵髓 ${formatNumber(refineCost)}`;
+    this.detailRuneBtn.disabled = locked || state.essence < refineCost;
+    this.detailRuneBtn.classList.toggle('is-ready', !locked && state.essence >= refineCost);
+    this.detailRuneBtn.title = locked ? '已护纹，解锁后才能洗炼' : '消耗灵髓随机换一条不同器纹';
+    this.detailLockBtn.textContent = locked ? '已护纹' : '护纹';
+    this.detailLockBtn.classList.toggle('is-locked', locked);
+    this.detailLockBtn.setAttribute('aria-pressed', String(locked));
+    this.detailLockBtn.title = locked
+      ? '已护纹：掉落选择不能替换此遗物（只能分解）；点击解锁后才能洗炼或重铸'
+      : '护纹：锁定此遗物与当前器纹，掉落选择不能替换';
+    const reforgeCost = runeReforgeCost(item.qualityIndex);
+    this.detailReforgeCostEl.textContent = formatNumber(reforgeCost);
+    this.detailReforgeOptionsEl.replaceChildren();
+    this.detailReforgeOptionsEl.classList.toggle('is-locked', locked);
+    for (const def of RUNES) {
+      if (def.id === item.rune) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'reforge-chip';
+      button.dataset.rune = def.id;
+      button.disabled = locked || state.essence < reforgeCost;
+      button.title = locked
+        ? '已护纹，解锁后才能重铸'
+        : `花费 灵髓 ${formatNumber(reforgeCost)}，定向重铸为「${def.name}」`;
+      const glyph = document.createElement('span');
+      glyph.className = 'reforge-chip-glyph';
+      glyph.textContent = def.glyph;
+      const label = document.createElement('span');
+      label.textContent = def.name;
+      button.append(glyph, label);
+      this.detailReforgeOptionsEl.append(button);
+    }
+    const counts = runeCounts(state.equipped);
+    const runeCount = counts[item.rune];
+    const resonanceTier = runeResonanceTier(runeCount);
+    const resonanceNext = nextRuneResonanceAt(runeCount);
+    const resonanceLabel = RUNE_RESONANCE_LABELS[item.rune];
+    this.detailResonanceHintEl.classList.toggle('is-active', resonanceTier > 0);
+    if (resonanceTier > 0) {
+      this.detailResonanceHintEl.textContent =
+        `器纹共鸣：${rune.name} ${runeCount}/12 · ${RUNE_RESONANCE_TIER_NAMES[resonanceTier - 1]}（${resonanceLabel} +${formatRatePercent(runeResonanceBonus(item.rune, runeCount), 0)}）` +
+        (resonanceNext === null ? ' · 已满' : ` · 下一重 ${resonanceNext} 件`);
+    } else {
+      this.detailResonanceHintEl.textContent = resonanceNext === null
+        ? ''
+        : `器纹共鸣：${rune.name} ${runeCount}/12 · 再 ${resonanceNext - runeCount} 件启一重（${resonanceLabel} +${formatRatePercent(runeResonanceBonus(item.rune, resonanceNext), 0)}）`;
+    }
+    const stats = effectiveItemStats(item, temper);
+    this.detailPrimaryEls.attack.textContent = formatNumber(stats.attack);
+    this.detailPrimaryEls.hp.textContent = formatNumber(stats.hp);
+    this.detailPrimaryEls.defense.textContent = formatNumber(stats.defense);
+    this.detailPrimaryEls.agility.textContent = formatNumber(stats.agility);
+    this.detailBattleEl.replaceChildren();
+    for (const def of BATTLE_STATS) {
+      const value = stats[def.id];
+      if (value <= 0) continue;
+      const chip = document.createElement('span');
+      chip.className = 'detail-battle-chip';
+      chip.textContent = `${def.name} +${formatRatePercent(value)}`;
+      this.detailBattleEl.append(chip);
+    }
+    this.detailBattleEl.hidden = this.detailBattleEl.childElementCount === 0;
+    this.detailTemperLevelEl.textContent = `+${temper}`;
+    this.detailTemperBonusEl.textContent = `道行加成 +${Math.round(temper * TEMPER_POWER_STEP * 100)}%`;
+    this.detailTemperCostEl.textContent = cost === null ? '器位已圆满' : `灵髓 ${formatNumber(cost)}`;
+    this.detailTemperBtn.textContent = cost === null ? '已圆满' : '淬炼';
+    this.detailTemperBtn.disabled = cost === null || state.essence < cost;
+    this.detailTemperBtn.classList.toggle('is-ready', cost !== null && state.essence >= cost);
+  }
+
+  private onEquipTempered = (payload: EquipTemperedPayload): void => {
+    this.applyState(payload.state, true);
+    this.flashGearCell(payload.slotId);
+  };
+
+  private onRuneRefined = (payload: EquipRuneRefinedPayload): void => {
+    this.applyState(payload.state, false);
+    this.flashGearCell(payload.slotId);
+    this.flashRuneBlock();
+  };
+
+  private onRuneReforged = (payload: EquipRuneReforgedPayload): void => {
+    this.applyState(payload.state, false);
+    this.flashGearCell(payload.slotId);
+    this.flashRuneBlock();
+  };
+
+  private onLockToggled = (payload: EquipLockToggledPayload): void => {
+    this.applyState(payload.state, false);
+    this.flashGearCell(payload.slotId);
+  };
+
+  private flashRuneBlock(): void {
+    const runeBlock = this.gearDetailEl.querySelector<HTMLElement>('.gear-detail-rune');
+    if (!runeBlock) return;
+    runeBlock.classList.remove('rune-flash');
+    void runeBlock.offsetWidth;
+    runeBlock.classList.add('rune-flash');
+  };
+
+  private onStateSync = (payload: StateSyncPayload): void => {
+    if (payload.reason === 'init' || payload.reason === 'reset') {
+      this.clearLog();
+    }
+    if (payload.reason === 'reset' && this.revealOpen) {
+      this.closeReveal();
+    }
+    if (payload.reason === 'reset') {
+      this.closeGearDetail();
+      this.closeCharacterPanel();
+      this.closeTrialPanel();
+      this.closeDropChoice();
+      this.closeChargePanel();
+      this.closeDailyPanel();
+      this.closeStashPanel();
+      this.closeGuidePanel();
+      this.hudToastEl.hidden = true;
+      window.clearTimeout(this.breakthroughTimer);
+      this.breakthroughOverlayEl.hidden = true;
+    }
+    this.applyState(payload.state, false);
+  };
+
+  private onPerf = (payload: PerfPayload): void => {
+    this.fpsEl.textContent = String(Math.round(payload.fps));
+  };
+
+  private onLatency = (payload: LatencyPayload): void => {
+    this.latencyEl.textContent = `${payload.ms.toFixed(1)} ms`;
+  };
+
+  private applyState(state: GameState, animatePower: boolean): void {
+    this.currentState = state;
+    this.ringPips.forEach((pip, index) => {
+      pip.classList.toggle('active', index < state.ringProgress);
+    });
+    this.ringCountEl.textContent = String(state.ringProgress);
+    const nextDropChance = dropChanceForRing(Math.min(RING_NEED, state.ringProgress + 1));
+    this.ringChanceEl.textContent = `掉率 ${Math.round(nextDropChance * 100)}%`;
+    this.ringRowEl.title = [
+      `年轮机缘：${state.ringProgress} / ${RING_NEED} 点`,
+      '每一点年轮都会提高掉宝概率：基础 6% + 年轮 × 7.5%，4 点封顶是 36%，并非必掉。',
+      '每刀都会积累年轮（暴击、连击会额外多积累）；掉宝后年轮归零，「回环」会保留 1 点，「回响」器纹还有概率再留 1 点。',
+      `下一刀至少积累 1 点年轮，保底掉率约 ${Math.round(nextDropChance * 100)}%；若暴击或连击，年轮与掉率还会更高。`,
+    ].join('\n');
+    this.chopChargesEl.textContent = formatNumber(state.chopCharges);
+    this.chargeBtnEl.classList.toggle('is-empty', state.chopCharges <= 0);
+    this.chargeBtnEl.title = `砍树次数 · 桃露 ${state.chopCharges}/${CHOP_CHARGE_CAP} · 点击查看获取途径`;
+    this.chopBtnEl.classList.toggle('is-empty', state.chopCharges <= 0);
+    this.chopHintEl.textContent = state.chopCharges <= 0 ? '桃露不足' : `余 ${formatNumber(state.chopCharges)} 次`;
+    if (!this.chargePanelEl.hidden) this.renderChargePanel();
+    this.updateDailyBar(state);
+    this.renderRealm(state);
+    this.updateCoachTip(state);
+    if (!this.guidePanelEl.hidden) this.renderGuideAdvice(state);
+    this.stashCountEl.textContent = String(state.stash.length);
+    if (!this.stashPanelEl.hidden) this.renderStashPanel();
+    this.essenceEl.textContent = formatNumber(state.essence);
+    this.chopsEl.textContent = formatNumber(state.chops);
+    this.dropsStatEl.textContent = formatNumber(state.drops);
+    const attributes = characterAttributes(state.equipped, state.tempers, state.realmLevel);
+    this.primaryStatEls.attack.textContent = formatNumber(attributes.attack);
+    this.primaryStatEls.hp.textContent = formatNumber(attributes.hp);
+    this.primaryStatEls.defense.textContent = formatNumber(attributes.defense);
+    this.primaryStatEls.agility.textContent = formatNumber(attributes.agility);
+    this.sheetPrimaryEls.attack.textContent = formatNumber(attributes.attack);
+    this.sheetPrimaryEls.hp.textContent = formatNumber(attributes.hp);
+    this.sheetPrimaryEls.defense.textContent = formatNumber(attributes.defense);
+    this.sheetPrimaryEls.agility.textContent = formatNumber(attributes.agility);
+    for (const def of BATTLE_STATS) {
+      this.battleStatEls[def.id].textContent = formatRatePercent(attributes[def.id]);
+    }
+    const critChance = totalCritChance(state.rootLevel, state.equipped, attributes);
+    this.critStatEl.textContent = `${Math.round(critChance * 100)}%`;
+    const allTrialCleared = state.towerCleared >= TRIAL_FLOORS.length;
+    this.honorTitleEl.textContent = allTrialCleared ? '镇祟真人' : '寻道';
+    this.honorTitleEl.classList.toggle('is-honor', allTrialCleared);
+    document.querySelector('.hud-avatar')?.classList.toggle('is-zhensu', allTrialCleared);
+    byId('trial-tile-state').textContent = allTrialCleared ? '圆满' : `第${state.towerCleared + 1}层`;
+    byId('trial-btn').title = allTrialCleared
+      ? '镇祟塔 · 已清净，可重游末层'
+      : `镇祟塔 · 祟试第 ${state.towerCleared + 1} 层（自动战斗）`;
+    this.dropCountEl.textContent = formatNumber(state.drops);
+    this.renderResonance(state.equipped);
+        this.renderGear(state);
+    this.renderRoot(state);
+    this.renderGearDetail();
+    this.syncControl(this.autoBtn, this.autoStateEl, state.autoChop);
+    this.syncControl(this.soundBtn, this.soundStateEl, state.soundOn);
+    const power = totalPower(state.equipped, state.tempers, state.realmLevel);
+    this.sheetPowerEl.textContent = formatNumber(power);
+    this.setPower(power, animatePower);
+  }
+
+  private renderResonance(equipped: readonly (Item | null)[]): void {
+    const counts = runeCounts(equipped);
+    this.resonanceGridEl.replaceChildren();
+    for (const def of RUNES) {
+      const count = counts[def.id];
+      const tier = runeResonanceTier(count);
+      const next = nextRuneResonanceAt(count);
+      const item = document.createElement('div');
+      item.className = `resonance-item${tier > 0 ? ' is-active' : ''}`;
+      item.dataset.rune = def.id;
+      const glyph = document.createElement('span');
+      glyph.className = 'resonance-glyph';
+      glyph.textContent = def.glyph;
+      const info = document.createElement('div');
+      info.className = 'resonance-info';
+      const top = document.createElement('div');
+      top.className = 'resonance-top';
+      const name = document.createElement('b');
+      name.textContent = def.name;
+      const countEl = document.createElement('span');
+      countEl.className = 'resonance-count';
+      countEl.textContent = `${count}/12`;
+      top.append(name, countEl);
+      const effect = document.createElement('span');
+      effect.className = 'resonance-effect';
+      if (tier > 0) {
+        effect.textContent = `${RUNE_RESONANCE_TIER_NAMES[tier - 1]} · ${RUNE_RESONANCE_LABELS[def.id]} +${formatRatePercent(runeResonanceBonus(def.id, count), 0)}`;
+      } else if (next !== null) {
+        effect.textContent = `再 ${next - count} 件 · ${RUNE_RESONANCE_LABELS[def.id]} +${formatRatePercent(runeResonanceBonus(def.id, next), 0)}`;
+      }
+      const school = document.createElement('span');
+      school.className = `resonance-school${tier > 0 ? ' is-active' : ''}`;
+      if (tier > 0) {
+        school.textContent = `流派·${RUNE_SCHOOL_NAMES[def.id]}：${runeSchoolEffectSummary(def.id, count)}`;
+      } else if (next !== null) {
+        school.textContent = `再 ${next - count} 件悟「${RUNE_SCHOOL_NAMES[def.id]}」：${runeSchoolEffectSummary(def.id, next)}`;
+      }
+      info.append(top, effect, school);
+      item.append(glyph, info);
+      this.resonanceGridEl.append(item);
+    }
+  }
+
+  private setPower(target: number, animate: boolean): void {
+    if (!animate || target === this.shownPower) {
+      window.cancelAnimationFrame(this.powerRaf);
+      this.shownPower = target;
+      this.powerEl.textContent = formatNumber(target);
+      return;
+    }
+
+    window.cancelAnimationFrame(this.powerRaf);
+    const from = this.shownPower;
+    const start = performance.now();
+    const duration = 460;
+
+    const tick = (now: number): void => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const value = Math.round(from + (target - from) * eased);
+      this.shownPower = value;
+      this.powerEl.textContent = formatNumber(value);
+      if (progress < 1) {
+        this.powerRaf = window.requestAnimationFrame(tick);
+      } else {
+        this.shownPower = target;
+        this.powerEl.textContent = formatNumber(target);
+      }
+    };
+
+    this.powerRaf = window.requestAnimationFrame(tick);
+  }
+
+  private renderRoot(state: GameState): void {
+    const level = Math.min(ROOT_LEVELS.length, Math.max(1, state.rootLevel));
+    const def = ROOT_LEVELS[level - 1];
+    const cap = level - 1;
+    const cost = rootUpgradeCost(level);
+    const next = cap + 1 < QUALITIES.length ? QUALITIES[cap + 1] : null;
+
+    this.rootNameEl.textContent = `${CN_NUMERALS[level - 1]}阶 · ${def.title}`;
+    this.rootCapEl.textContent = cap === 0
+      ? `可出：${QUALITIES[0].name}品`
+      : `可出：${QUALITIES[0].name}～${QUALITIES[cap].name}`;
+    this.rootSubEl.textContent = next && cost !== null
+      ? `下一阶：解锁 ${next.name}品`
+      : '九品圆满 · 建木合道';
+    this.rootCostEl.textContent = cost === null ? '—' : formatNumber(cost);
+    this.rootUpgradeBtn.textContent = cost === null ? '已圆满' : '养根';
+    this.rootUpgradeBtn.disabled = cost === null || state.essence < cost;
+    this.rootUpgradeBtn.classList.toggle('is-ready', cost !== null && state.essence >= cost);
+
+    const unlockedSkills = unlockedRingSkills(level);
+    const nextSkill = nextRingSkill(level);
+    const latestSkill = unlockedSkills[unlockedSkills.length - 1] ?? null;
+    if (latestSkill) {
+      this.rootSkillEl.textContent = `年轮技 ${unlockedSkills.length}/${RING_SKILLS.length} · ${latestSkill.title}：${latestSkill.summary}`;
+      this.rootSkillEl.classList.add('is-active');
+    } else if (nextSkill) {
+      this.rootSkillEl.textContent = `年轮技 · ${CN_NUMERALS[nextSkill.level - 1]}阶解锁「${nextSkill.title}」`;
+      this.rootSkillEl.classList.remove('is-active');
+    } else {
+      this.rootSkillEl.textContent = '年轮技 · 已领悟全部';
+      this.rootSkillEl.classList.add('is-active');
+    }
+    this.rootSkillEl.title = RING_SKILLS.map(
+      (skill) =>
+        `${level >= skill.level ? '已悟' : '未悟'} · ${CN_NUMERALS[skill.level - 1]}阶「${skill.title}」：${skill.detail}`,
+    ).join('\n');
+
+    const probabilityText = def.weights
+      .map((weight, index) => (weight > 0 ? `${QUALITIES[index].name}${weight}%` : ''))
+      .filter(Boolean)
+      .join(' · ');
+    const skillTitle = RING_SKILLS.map(
+      (skill) =>
+        `${level >= skill.level ? '已悟' : '未悟'} · ${CN_NUMERALS[skill.level - 1]}阶年轮技「${skill.title}」：${skill.detail}`,
+    ).join('\n');
+    this.rootBlockEl.title = `当前概率：${probabilityText}\n${this.rootSubEl.textContent}\n${skillTitle}`;
+  }
+
+  private renderGear(state: GameState): void {
+    const equipped = state.equipped;
+    for (let i = 0; i < this.gearCells.length; i += 1) {
+      const cell = this.gearCells[i];
+      const item = equipped[i] ?? null;
+      cell.root.classList.toggle('filled', item !== null);
+
+      if (!item) {
+        cell.root.style.removeProperty('--q');
+        cell.name.textContent = '未得';
+        cell.temper.textContent = '';
+        cell.lock.textContent = '';
+        cell.root.classList.remove('is-locked');
+        cell.root.title = `${SLOTS[i].label}：未得`;
+        continue;
+      }
+
+      const quality = QUALITIES[item.qualityIndex];
+      const temper = clampTemperLevel(state.tempers[i] ?? 0);
+      const rune = runeByItem(item);
+      const locked = item.locked === true;
+      const stats = effectiveItemStats(item, temper);
+      const battleText = BATTLE_STATS
+        .filter((def) => stats[def.id] > 0)
+        .map((def) => `${def.name} +${formatRatePercent(stats[def.id])}`)
+        .join(' · ');
+      cell.root.style.setProperty('--q', quality.color);
+      // 四列器位的空间像《寻道大千》的装备格一样紧凑：格子内只留两字前缀，
+      // 完整名称、品质与道行在悬停提示里；格子的大字形已经说明了器位。
+      cell.name.textContent = item.name.split('·')[0] || item.name;
+      cell.temper.textContent = temper > 0 ? `+${temper}` : '';
+      cell.lock.textContent = locked ? '护' : '';
+      cell.root.classList.toggle('is-locked', locked);
+      cell.root.title = `${locked ? '已护纹 · ' : ''}${quality.name}品 · ${item.name}\n道行 ${formatNumber(effectiveItemPower(item, temper))}（基础 ${formatNumber(item.power)} · 器阶 +${temper}）\n攻击 ${formatNumber(stats.attack)} · 生命 ${formatNumber(stats.hp)} · 防御 ${formatNumber(stats.defense)} · 敏捷 ${formatNumber(stats.agility)}\n${battleText}\n器纹 ${rune.name}：${runeSummary(item.rune, item.qualityIndex)}`;
+    }
+  }
+
+  private flashGearCell(slotId: number): void {
+    const cell = this.gearCells[slotId];
+    if (!cell) return;
+    cell.root.classList.remove('flash');
+    // 强制浏览器重新触发动画。
+    void cell.root.offsetWidth;
+    cell.root.classList.add('flash');
+  }
+
+  private appendLog(result: ChopResult, item: Item): void {
+    const empty = this.dropLog.querySelector('.log-empty');
+    if (empty) empty.remove();
+
+    const quality = QUALITIES[item.qualityIndex];
+    const row = document.createElement('li');
+    row.className = 'log-item';
+    row.style.setProperty('--q', quality.color);
+
+    const qualityTag = document.createElement('span');
+    qualityTag.className = 'log-quality';
+    qualityTag.textContent = `${quality.name}品`;
+
+    const name = document.createElement('span');
+    name.className = 'log-name';
+    name.textContent = item.name;
+
+    const detail = document.createElement('span');
+    detail.className = 'log-detail';
+    if (result.outcome === 'duplicate') {
+      detail.textContent = `灵髓 +${formatNumber(result.essenceGain)}`;
+    } else if (result.essenceGain > 0) {
+      detail.textContent = `道行 +${formatNumber(result.powerAfter - result.powerBefore)} · 灵髓 +${formatNumber(result.essenceGain)}`;
+    } else {
+      detail.textContent = `道行 +${formatNumber(result.powerAfter - result.powerBefore)}`;
+    }
+
+    row.append(qualityTag, name, detail);
+    this.dropLog.prepend(row);
+
+    while (this.dropLog.children.length > 4) {
+      const last = this.dropLog.lastElementChild;
+      if (last) last.remove();
+    }
+  }
+
+  private clearLog(): void {
+    this.dropLog.replaceChildren();
+    const empty = document.createElement('li');
+    empty.className = 'log-empty';
+    empty.textContent = '尚无所得。去叩响年轮吧。';
+    this.dropLog.append(empty);
+  }
+
+  private onReveal = (payload: RevealPayload): void => {
+    this.closeGearDetail();
+    this.closeCharacterPanel();
+    const item = payload.item;
+    const quality = QUALITIES[item.qualityIndex];
+    const outcomeText = payload.outcome === 'duplicate'
+      ? '散为灵髓'
+      : payload.outcome === 'better'
+        ? '更替 · 十二器'
+        : '入藏 · 十二器';
+
+    this.revealEl.style.setProperty('--q', quality.color);
+    this.revealQualityEl.textContent = `${quality.name}品`;
+    this.revealGlyphEl.textContent = SLOTS[item.slotId].glyph;
+    this.revealNameEl.textContent = item.name;
+    this.revealOutcomeEl.textContent = outcomeText;
+    this.revealPowerEl.textContent = formatNumber(item.power);
+    this.revealEl.hidden = false;
+    this.revealOpen = true;
+
+    window.clearTimeout(this.revealTimer);
+    this.revealTimer = window.setTimeout(() => this.closeReveal(), 3200);
+  };
+
+  private closeReveal(): void {
+    if (!this.revealOpen) return;
+    window.clearTimeout(this.revealTimer);
+    this.revealOpen = false;
+    this.revealEl.hidden = true;
+    bus.emit(EVENTS.revealClosed);
+  }
+
+  private syncControl(button: HTMLButtonElement, stateEl: HTMLElement, on: boolean): void {
+    stateEl.textContent = on ? '开' : '关';
+    button.classList.toggle('is-on', on);
+    button.setAttribute('aria-pressed', String(on));
+  }
+
+  private toggleDebug(force?: boolean): void {
+    const show = force ?? this.debugPanel.hidden;
+    this.debugPanel.hidden = !show;
+    this.debugBtn.setAttribute('aria-expanded', String(show));
+    this.debugBtn.classList.toggle('is-on', show);
+  }
+}

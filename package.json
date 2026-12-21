@@ -1,0 +1,22 @@
+{
+  "name": "jianmu-lu",
+  "private": true,
+  "version": "0.3.0",
+  "description": "建木录 M0+ — 单人桌面修仙放置游戏的手感原型（寻道式 900×1600 竖屏主界面、墨笔小猿妖、砍树掉落替换/分解、根脉九阶、十二器器纹/淬炼/洗炼/定向重铸/护纹/共鸣、角色属性、九层祟试自动战斗）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "check": "tsc --noEmit",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "phaser": "3.90.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

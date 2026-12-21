@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>建木录 · 暂时离线</title>
+  <style>
+    html,body{margin:0;height:100%;background:#061715;color:#f4e5ba;font-family:"KaiTi","STKaiti","Noto Serif CJK SC",serif}
+    body{display:flex;align-items:center;justify-content:center;padding:28px;box-sizing:border-box;background:radial-gradient(circle at 50% 30%,#173f37,#04100d 70%)}
+    .card{width:100%;max-width:360px;padding:30px 24px;border:1px solid rgba(226,180,90,.5);border-radius:20px;background:rgba(6,23,21,.9);text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+    .seal{display:inline-flex;width:64px;height:64px;align-items:center;justify-content:center;border:1px solid #ffe8b3;border-radius:13px;background:linear-gradient(180deg,#e8c47f,#b07c38);color:#2b190b;font-size:34px;font-weight:700}
+    h1{font-size:30px;letter-spacing:4px;margin:16px 0 6px}
+    p{font-size:15px;line-height:1.7;color:#bdc7ad;margin:0 0 22px}
+    button{width:100%;height:46px;border:1px solid #ffe8b3;border-radius:10px;background:linear-gradient(180deg,#f0cf8d,#c8984d);color:#2b1a0a;font:inherit;font-size:19px;letter-spacing:2px}
+    small{display:block;margin-top:18px;color:#7f927f;font-size:12px;line-height:1.6}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="seal">木</div>
+    <h1>暂时离线</h1>
+    <p>建木录需要网络来打开页面与检查更新。请确认手机已联网，再点下面重试。</p>
+    <button type="button" onclick="try { JianmuApp.retry(); } catch (e) { location.href = 'https://12138an.github.io/jianmu-lu/?retry=' + Date.now(); }">重新连接</button>
+    <small>已安装的版本会保留；连上网络后打开「手札」可以检查更新。</small>
+  </div>
+</body>
+</html>
