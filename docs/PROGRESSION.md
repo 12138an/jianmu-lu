@@ -531,7 +531,7 @@
 - 法相懒加载：preload 只 load inkHero；新增 pendingHeroImages/wantedEvolutionPath/wantedEvolutionStage。updateHeroAppearance 记录目标；applyEvolutionHeroModel 缺失纹理→applyBase先显示基础模型 + requestEvolutionHeroTexture（new Image→onload addImage）；回调仅在当前目标仍为该 path/stage 时 apply，快速切换不旧图覆盖，已载纹理复用。启动零 evo 纹理/请求；首次青木1阶只载 evolution_verdant_1 一张。异闻录大图 loading=lazy 照旧。
 - 启动页：index head 内联关键 CSS，body 顶部 #boot-splash（深青底、金印录字、建木录、正在唤醒建木、流动进度条、首次提示）；z-index9998 在 file-open-help9999 下；main.ts 60ms 检测 scene active→.is-done淡出0.28s→300ms hidden；reduced-motion 停动画。
 - 验收：新增独立 bootContext（延迟主脚本1.2s）截图 m0-47-boot-splash.png；游戏就绪后 splash hidden、inkHero、模型key inkHero、evo纹理0/请求0/char_hero资源请求0；设 verdant realm2 debugSetCultivation→只加载 evo-verdant-1、仅1次 evolution 请求、1个法相纹理；无 pageerror。旧全量 smoke 全通过。summary loadTest。构建产物：HTML≈44KB raw/11KB gzip、CSS≈153KB/29KB、JS≈1.507MB/465KB，12张 WebP 留在 assets 供懒加载；dist 不含 char_hero 独立文件；无 image preload。
-- 结果：初始传输从约2.23MB/17资源降到约1.6–1.7MB/4资源（含版本与 favicon；浏览器gzip后主脚本约465KB），首屏只依赖 HTML/CSS/JS 三类请求；具体线上冷/热启动实测记录在README小节。后续可选优化：service worker / 长缓存（当前依赖浏览器HTTP缓存与hash文件名）。
+- 结果：初始传输从约2.23MB/17资源降到约1.6–1.7MB/4资源（含版本与 favicon；浏览器gzip后主脚本约465KB），首屏只依赖 HTML/CSS/JS 三类请求。上线后同环境390×844冷缓存实测：DOM≈2.64s，ChopScene首次可操作≈4.55s（优化前≈37.1s，约8.1×），4资源transfer≈0.50MB，0法相纹理/0 evolution请求/0 char_hero独立请求；同context热刷新DOM≈0.43s、场景可用≈0.85s、transfer0。后续可选优化：service worker / 长缓存（当前依赖浏览器HTTP缓存与hash文件名）。
 
 ---
 
