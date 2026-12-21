@@ -65,7 +65,7 @@
           <div class="hud-avatar" aria-hidden="true"><span>猿</span></div>
           <div class="hud-who">
             <div class="hero-line" id="hero-line">灵猿小妖 · 无名</div>
-            <div class="hud-realm">都广之野 · 建木残根 <span id="honor-title">寻道</span></div>
+            <div class="hud-realm">都广之野 · 建木残根 <button id="honor-title" type="button" class="honor-title" title="点击更换显示的称号">寻道</button></div>
           </div>
           <div class="power-block">
             <div class="power-row">
@@ -175,6 +175,7 @@
           <div class="bottom-meta-actions">
             <button id="evolution-btn" type="button" class="guide-link evolution-link" title="打开境界法相 · 结成金丹后解锁">法相<span id="evolution-badge" class="journey-badge evolution-badge" hidden></span></button>
             <button id="journey-btn" type="button" class="guide-link journey-link" title="打开行记 · 永久阶段目标">行记<span id="journey-badge" class="journey-badge" hidden></span></button>
+            <button id="region-btn" type="button" class="guide-link region-link" title="打开地域 · 大荒四极裂隙">地域<span id="region-badge" class="journey-badge region-badge" hidden></span></button>
             <button id="guide-btn" type="button" class="guide-link" title="打开修行手札与当前建议">手札</button>
             <button id="debug-btn" type="button" class="debug-link" aria-expanded="false" title="调试面板（F1）">调试 <kbd>F1</kbd></button>
           </div>
@@ -463,6 +464,55 @@
           </div>
         </div>
 
+        <div id="title-panel" class="region-panel" hidden>
+          <div class="region-card region-card--narrow" role="dialog" aria-modal="true" aria-label="称号">
+            <button id="title-close" type="button" class="region-close" aria-label="关闭称号">×</button>
+            <div class="region-head">
+              <span class="region-seal" aria-hidden="true">号</span>
+              <div>
+                <div class="region-kicker">顶栏落款 · 自行择定</div>
+                <h2 class="region-title">称号</h2>
+              </div>
+            </div>
+            <p class="region-lead">称号只影响顶栏显示，不带来任何属性。选「自动」时显示已获得里最高的一档。</p>
+            <div id="title-list" class="title-list"></div>
+            <div class="region-foot">已获得的称号随时可以更换；未获得的会写明条件。</div>
+          </div>
+        </div>
+
+        <div id="region-panel" class="region-panel" hidden>
+          <div class="region-card" role="dialog" aria-modal="true" aria-label="地域">
+            <button id="region-close" type="button" class="region-close" aria-label="关闭地域">×</button>
+            <div class="region-head">
+              <span class="region-seal" aria-hidden="true">荒</span>
+              <div>
+                <div class="region-kicker">都广之外 · 另行走去</div>
+                <h2 class="region-title">地域</h2>
+              </div>
+            </div>
+            <div id="region-tabs" class="region-tabs" role="tablist" aria-label="地域"></div>
+            <div id="region-pending" class="region-pending" hidden></div>
+            <div id="region-summary" class="region-summary"></div>
+            <div id="region-stages" class="region-stages"></div>
+            <div class="region-foot">地域战斗不消耗桃露，也不改镇祟塔与无尽的任何规则。</div>
+          </div>
+        </div>
+
+        <div id="slot-picker" class="slot-picker" hidden>
+          <div class="slot-picker-card" role="dialog" aria-modal="true" aria-label="自选器位">
+            <button id="slot-picker-close" type="button" class="region-close" aria-label="关闭器位选择">×</button>
+            <div class="region-head">
+              <span class="region-seal" aria-hidden="true">获</span>
+              <div>
+                <div class="region-kicker">猎王甲档 · 猎获到手</div>
+                <h2 class="region-title">自选器位</h2>
+              </div>
+            </div>
+            <p class="region-lead" id="slot-picker-lead">为这件猎获选一个器位；选定后立即放入藏器匣。</p>
+            <div id="slot-picker-options" class="slot-picker-options"></div>
+          </div>
+        </div>
+
         <div id="evolution-panel" class="evolution-panel" hidden>
           <div class="evolution-card" role="dialog" aria-modal="true" aria-label="境界法相">
             <button id="evolution-close" type="button" class="evolution-close" aria-label="关闭境界法相">×</button>
@@ -593,8 +643,10 @@
               <div class="trial-side trial-side--enemy" id="trial-enemy-side">
                 <div class="trial-name-row"><span class="trial-name" id="trial-enemy-name">窃叶魇</span><span class="trial-sub" id="trial-enemy-title">偷嚼嫩芽的小祟</span></div>
                 <div class="trial-portrait trial-portrait--enemy" id="trial-enemy-glyph">魇</div>
+                <img id="trial-enemy-portrait" class="trial-portrait-img" alt="" hidden>
                 <div class="trial-hp-label"><span>气血</span><b id="trial-enemy-hp">180</b><span class="trial-hp-max">/ <span id="trial-enemy-hp-max">180</span></span></div>
                 <div class="trial-hpbar"><i id="trial-enemy-hpbar"></i></div>
+                <div class="trial-shield-label" id="trial-enemy-shield" hidden>护盾 <b id="trial-enemy-shield-value">0</b></div>
                 <div class="trial-triple"><span>攻 <b id="trial-enemy-atk">14</b></span><span>防 <b id="trial-enemy-def">2</b></span><span>敏 <b id="trial-enemy-agi">4</b></span></div>
               </div>
             </div>

@@ -1,5 +1,19 @@
 import { audio } from '../audio';
 import { bus, EVENTS } from '../bus';
+import {
+  REGIONS,
+  describeReward,
+  isGateSatisfied,
+  isRegionUnlocked,
+  pendingGearRewardOf,
+  regionDefById,
+  regionProgress,
+  regionStageUnlocked,
+  regionStateLabel,
+  type BossPortraitId,
+  type RegionDef,
+  type RegionStageDef,
+} from '../regions';
 import type {
   BreakthroughPayload,
   ChopResult,
@@ -26,7 +40,15 @@ import evoLunar1Url from '../assets/heroes/evolution_lunar_1.webp';
 import evoLunar2Url from '../assets/heroes/evolution_lunar_2.webp';
 import evoLunar3Url from '../assets/heroes/evolution_lunar_3.webp';
 import evoLunar4Url from '../assets/heroes/evolution_lunar_4.webp';
+import bossWumingUrl from '../assets/bosses/char_wuming.webp';
+import bossXiwangmuTrueUrl from '../assets/bosses/char_xiwangmu_true.webp';
+import bossXiwangmuWorldUrl from '../assets/bosses/char_xiwangmu_world.webp';
 import {
+  AUTO_TITLE_ID,
+  TITLES,
+  isTitleUnlocked,
+  resolveTitle,
+  type RegionId,
   BATTLE_STATS,
   CHARGE_EXCHANGE_AMOUNT,
   CHARGE_EXCHANGE_COST,
@@ -312,6 +334,20 @@ export class Hud {
   private readonly evolutionPanelEl: HTMLElement;
   private readonly evolutionPathsEl: HTMLElement;
   private readonly evolutionCurrentEl: HTMLElement;
+  private readonly titlePanelEl: HTMLElement;
+  private readonly titleListEl: HTMLElement;
+  private readonly regionBtnEl: HTMLButtonElement;
+  private readonly regionBadgeEl: HTMLElement;
+  private readonly regionPanelEl: HTMLElement;
+  private readonly regionTabsEl: HTMLElement;
+  private readonly regionSummaryEl: HTMLElement;
+  private readonly regionStagesEl: HTMLElement;
+  private readonly regionPendingEl: HTMLElement;
+  private readonly slotPickerEl: HTMLElement;
+  private readonly slotPickerOptionsEl: HTMLElement;
+  private readonly enemyPortraitEl: HTMLImageElement;
+  private readonly enemyShieldEl: HTMLElement;
+  private readonly enemyShieldValueEl: HTMLElement;
 
   private shownPower = 0;
   private powerRaf = 0;
@@ -320,6 +356,7 @@ export class Hud {
   private selectedSlot: number | null = null;
   private selectedStashIndex: number | null = null;
   private activeJourneyView: 'goals' | 'codex' = 'goals';
+  private activeRegionId: RegionId = 'dahuang';
   private activeCodexSection: CodexSectionId = 'evolution';
   private currentState: GameState | null = null;
   private activeTrial: TrialStartedPayload | null = null;
@@ -389,6 +426,20 @@ export class Hud {
     this.evolutionPanelEl = byId('evolution-panel');
     this.evolutionPathsEl = byId('evolution-paths');
     this.evolutionCurrentEl = byId('evolution-current');
+    this.titlePanelEl = byId('title-panel');
+    this.titleListEl = byId('title-list');
+    this.regionBtnEl = byId<HTMLButtonElement>('region-btn');
+    this.regionBadgeEl = byId('region-badge');
+    this.regionPanelEl = byId('region-panel');
+    this.regionTabsEl = byId('region-tabs');
+    this.regionSummaryEl = byId('region-summary');
+    this.regionStagesEl = byId('region-stages');
+    this.regionPendingEl = byId('region-pending');
+    this.slotPickerEl = byId('slot-picker');
+    this.slotPickerOptionsEl = byId('slot-picker-options');
+    this.enemyPortraitEl = byId<HTMLImageElement>('trial-enemy-portrait');
+    this.enemyShieldEl = byId('trial-enemy-shield');
+    this.enemyShieldValueEl = byId('trial-enemy-shield-value');
     this.realmStripEl = byId('realm-strip');
     this.realmNameEl = byId('realm-name');
     this.cultivationBarEl = this.realmStripEl.querySelector<HTMLElement>('.cultivation-bar') ?? this.realmStripEl;
@@ -552,6 +603,70 @@ export class Hud {
       audio.unlock();
       this.tap();
       this.openGuidePanel();
+    });
+    this.honorTitleEl.addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.openTitlePanel();
+    });
+    byId('title-close').addEventListener('click', () => this.closeTitlePanel());
+    this.titlePanelEl.addEventListener('click', (event) => {
+      if (event.target === this.titlePanelEl) this.closeTitlePanel();
+    });
+    this.titleListEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button[data-title]');
+      if (!button || button.disabled || !button.dataset.title) return;
+      audio.unlock();
+      bus.emit(EVENTS.uiSetTitle, button.dataset.title);
+    });
+    this.regionBtnEl.addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.openRegionPanel();
+    });
+    byId('region-close').addEventListener('click', () => this.closeRegionPanel());
+    this.regionPanelEl.addEventListener('click', (event) => {
+      if (event.target === this.regionPanelEl) this.closeRegionPanel();
+    });
+    this.regionTabsEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button[data-region]');
+      if (!button || !button.dataset.region) return;
+      audio.unlock();
+      this.tap();
+      this.activeRegionId = button.dataset.region as RegionId;
+      if (this.currentState) this.renderRegionPanel(this.currentState);
+    });
+    this.regionStagesEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button[data-stage]');
+      if (!button || button.disabled || !button.dataset.stage) return;
+      audio.unlock();
+      this.closeRegionPanel();
+      bus.emit(EVENTS.uiStartRegionStage, button.dataset.stage);
+    });
+    this.regionPendingEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button[data-claim]');
+      if (!button) return;
+      audio.unlock();
+      this.tap();
+      this.openSlotPicker();
+    });
+    byId('slot-picker-close').addEventListener('click', () => this.closeSlotPicker());
+    this.slotPickerEl.addEventListener('click', (event) => {
+      if (event.target === this.slotPickerEl) this.closeSlotPicker();
+    });
+    this.slotPickerOptionsEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button[data-slot]');
+      if (!button || button.disabled || !button.dataset.slot) return;
+      audio.unlock();
+      const slotId = Number(button.dataset.slot);
+      if (!Number.isInteger(slotId)) return;
+      this.closeSlotPicker();
+      bus.emit(EVENTS.uiPickRegionSlot, slotId);
     });
     byId('guide-close').addEventListener('click', () => this.closeGuidePanel());
     byId('guide-cta').addEventListener('click', () => this.closeGuidePanel());
@@ -918,6 +1033,21 @@ export class Hud {
     if (!this.journeyPanelEl.hidden) {
       if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
       if (event.key === 'Escape') this.closeJourneyPanel();
+      return;
+    }
+    if (!this.slotPickerEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeSlotPicker();
+      return;
+    }
+    if (!this.titlePanelEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeTitlePanel();
+      return;
+    }
+    if (!this.regionPanelEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeRegionPanel();
       return;
     }
     if (!this.dropChoiceEl.hidden) {
@@ -2264,6 +2394,284 @@ export class Hud {
     this.releaseFocus();
   }
 
+  /* ---------------------------------------------------------------- 称号 */
+
+  private openTitlePanel(): void {
+    if (this.revealOpen || !this.trialPanelEl.hidden) return;
+    this.closeRegionPanel();
+    this.closeGuidePanel();
+    this.closeJourneyPanel();
+    this.closeEvolutionPanel();
+    if (this.currentState) this.renderTitlePanel(this.currentState);
+    this.titlePanelEl.hidden = false;
+  }
+
+  private closeTitlePanel(): void {
+    this.titlePanelEl.hidden = true;
+    this.releaseFocus();
+  }
+
+  private renderTitlePanel(state: GameState): void {
+    const list = this.titleListEl;
+    list.replaceChildren();
+    const shown = resolveTitle(state);
+    const append = (id: string, name: string, condition: string, unlocked: boolean, note: string): void => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `title-option${state.titleId === id ? ' is-selected' : ''}${unlocked ? '' : ' is-locked'}`;
+      button.dataset.title = id;
+      button.disabled = !unlocked;
+      button.setAttribute('aria-pressed', String(state.titleId === id));
+      const nameEl = document.createElement('b');
+      nameEl.className = 'title-option-name';
+      nameEl.textContent = name;
+      const condEl = document.createElement('span');
+      condEl.className = 'title-option-cond';
+      condEl.textContent = condition;
+      const noteEl = document.createElement('span');
+      noteEl.className = 'title-option-note';
+      noteEl.textContent = note;
+      button.append(nameEl, condEl, noteEl);
+      list.append(button);
+    };
+    append(
+      AUTO_TITLE_ID,
+      '自动',
+      '显示已获得里最高的一档',
+      true,
+      state.titleId === AUTO_TITLE_ID ? `已选 · 当前显示「${shown.name}」` : `未选 · 若选则显示「${shown.name}」`,
+    );
+    for (const title of TITLES) {
+      const unlocked = isTitleUnlocked(state, title.id);
+      append(
+        title.id,
+        title.name,
+        title.condition,
+        unlocked,
+        unlocked ? (shown.id === title.id ? '当前显示' : '已获得') : '未获得',
+      );
+    }
+  }
+
+  /* ---------------------------------------------------------------- 地域 */
+
+  private openRegionPanel(): void {
+    if (this.revealOpen || !this.trialPanelEl.hidden) return;
+    this.closeTitlePanel();
+    this.closeGuidePanel();
+    this.closeJourneyPanel();
+    this.closeEvolutionPanel();
+    if (this.currentState) this.renderRegionPanel(this.currentState);
+    this.regionPanelEl.hidden = false;
+  }
+
+  private closeRegionPanel(): void {
+    this.regionPanelEl.hidden = true;
+    this.releaseFocus();
+  }
+
+  private renderRegionPanel(state: GameState): void {
+    // 顶部页签
+    this.regionTabsEl.replaceChildren();
+    for (const region of REGIONS) {
+      const unlocked = isRegionUnlocked(state, region);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `region-tab${region.id === this.activeRegionId ? ' is-active' : ''}${unlocked ? '' : ' is-locked'}`;
+      button.dataset.region = region.id;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', String(region.id === this.activeRegionId));
+      const name = document.createElement('b');
+      name.textContent = region.name.split(' · ')[0];
+      const tag = document.createElement('span');
+      tag.textContent = region.stages.length === 0 ? '未接入' : unlocked ? '已开启' : '未解锁';
+      button.append(name, tag);
+      this.regionTabsEl.append(button);
+    }
+
+    const region = regionDefById(this.activeRegionId) ?? REGIONS[0];
+    const progress = regionProgress(state, region.id);
+
+    // 待领取的器位自选猎获
+    const pendingReward = pendingGearRewardOf(state.pendingGearStageId);
+    this.regionPendingEl.replaceChildren();
+    if (pendingReward) {
+      const text = document.createElement('span');
+      text.textContent = `有一件猎获待领取：${describeReward(pendingReward)}`;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'region-claim-btn';
+      button.dataset.claim = '1';
+      button.textContent = '自选器位';
+      this.regionPendingEl.append(text, button);
+      this.regionPendingEl.hidden = false;
+    } else {
+      this.regionPendingEl.hidden = true;
+    }
+
+    // 区域概览
+    const summary = this.regionSummaryEl;
+    summary.replaceChildren();
+    const title = document.createElement('h3');
+    title.className = 'region-summary-title';
+    title.textContent = region.name;
+    const theme = document.createElement('p');
+    theme.className = 'region-summary-theme';
+    theme.textContent = region.theme;
+    const rows = document.createElement('div');
+    rows.className = 'region-summary-rows';
+    const addRow = (label: string, value: string): void => {
+      const row = document.createElement('div');
+      row.className = 'region-summary-row';
+      const key = document.createElement('span');
+      key.textContent = label;
+      const val = document.createElement('b');
+      val.textContent = value;
+      row.append(key, val);
+      rows.append(row);
+    };
+    addRow('关卡目标', region.objective);
+    addRow('奖励用途', region.rewardUse);
+    addRow('区域状态', regionStateLabel(region.id, progress.state));
+    addRow('天光', `${region.art.light} · 点睛：${region.art.accent}`);
+    summary.append(title, theme, rows);
+
+    const gates = document.createElement('div');
+    gates.className = 'region-gates';
+    for (const gate of region.gates) {
+      const done = isGateSatisfied(state, gate);
+      const row = document.createElement('span');
+      row.className = `region-gate${done ? ' is-done' : ''}${gate.deferred ? ' is-deferred' : ''}`;
+      row.textContent = `${done ? '✓' : '·'} ${gate.label}${gate.deferred ? '（该地域接入后计入）' : ''}`;
+      gates.append(row);
+    }
+    summary.append(gates);
+
+    // 关卡列表
+    const stagesEl = this.regionStagesEl;
+    stagesEl.replaceChildren();
+    if (region.stages.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'region-empty';
+      empty.textContent = '这一地域的关卡尚未接入；设计稿见 docs/REGIONS.md。';
+      stagesEl.append(empty);
+      return;
+    }
+    for (const stage of region.stages) {
+      stagesEl.append(this.buildRegionStageCard(state, region, stage, progress.cleared));
+    }
+  }
+
+  private buildRegionStageCard(
+    state: GameState,
+    region: RegionDef,
+    stage: RegionStageDef,
+    cleared: number,
+  ): HTMLElement {
+    const card = document.createElement('div');
+    const passed = cleared > stage.index;
+    const available = regionStageUnlocked(state, stage);
+    card.className = `region-stage${passed ? ' is-passed' : ''}${available ? '' : ' is-locked'}`;
+
+    const head = document.createElement('div');
+    head.className = 'region-stage-head';
+    const glyph = document.createElement('span');
+    glyph.className = 'region-stage-glyph';
+    glyph.style.setProperty('--unit-color', stage.enemy.color);
+    glyph.textContent = stage.enemy.glyph;
+    const info = document.createElement('div');
+    info.className = 'region-stage-info';
+    const name = document.createElement('b');
+    name.textContent = stage.name;
+    const sub = document.createElement('span');
+    sub.textContent = `${stage.enemy.name}「${stage.enemy.title}」 · ${stage.anchor} · ${stage.roundCap} 回合上限`;
+    info.append(name, sub);
+    head.append(glyph, info);
+    card.append(head);
+
+    const note = document.createElement('p');
+    note.className = 'region-stage-note';
+    note.textContent = stage.lore.note;
+    card.append(note);
+
+    const tiers = document.createElement('div');
+    tiers.className = 'region-tier-list';
+    const progress = regionProgress(state, region.id);
+    stage.tiers.forEach((tier, tierIndex) => {
+      const granted = ((progress.tiers[stage.index] ?? 0) & (1 << tierIndex)) !== 0;
+      const row = document.createElement('div');
+      row.className = `region-tier${granted ? ' is-granted' : ''}`;
+      const label = document.createElement('b');
+      label.textContent = tier.label;
+      const cond = document.createElement('span');
+      cond.className = 'region-tier-cond';
+      cond.textContent = tier.condition;
+      const reward = document.createElement('span');
+      reward.className = 'region-tier-reward';
+      reward.textContent = tier.rewards.map((item) => describeReward(item)).join(' + ');
+      const state_ = document.createElement('span');
+      state_.className = 'region-tier-state';
+      state_.textContent = granted ? '已猎获' : '未得';
+      row.append(label, cond, reward, state_);
+      tiers.append(row);
+    });
+    card.append(tiers);
+
+    const foot = document.createElement('div');
+    foot.className = 'region-stage-foot';
+    const status = document.createElement('span');
+    status.textContent = available
+      ? passed
+        ? '已通过 · 可复猎练手（每档只发一次）'
+        : '可入阵'
+      : '需先通过上一关';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'region-fight-btn';
+    button.dataset.stage = stage.id;
+    button.disabled = !available;
+    button.textContent = passed ? '再猎一次' : '入阵';
+    foot.append(status, button);
+    card.append(foot);
+    return card;
+  }
+
+  /* ---------------------------------------------------------------- 器位自选 */
+
+  private openSlotPicker(): void {
+    const state = this.currentState;
+    if (!state) return;
+    const reward = pendingGearRewardOf(state.pendingGearStageId);
+    if (!reward) return;
+    this.slotPickerOptionsEl.replaceChildren();
+    SLOTS.forEach((slot, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'slot-picker-option';
+      button.dataset.slot = String(index);
+      const glyph = document.createElement('span');
+      glyph.textContent = slot.glyph;
+      const label = document.createElement('b');
+      label.textContent = slot.label;
+      button.append(glyph, label);
+      this.slotPickerOptionsEl.append(button);
+    });
+    byId('slot-picker-lead').textContent = `${describeReward(reward)}：为这件猎获选一个器位，选定后立即放入藏器匣。`;
+    this.slotPickerEl.hidden = false;
+  }
+
+  private closeSlotPicker(): void {
+    this.slotPickerEl.hidden = true;
+  }
+
+  /** 地域 Boss 的整身立绘：只有带 portrait 的关卡会显示位图，其余仍是字形徽。 */
+  private bossPortraitUrl(id: BossPortraitId | undefined): string | null {
+    if (id === 'wuming') return bossWumingUrl;
+    if (id === 'xiwangmu-true') return bossXiwangmuTrueUrl;
+    if (id === 'xiwangmu-world') return bossXiwangmuWorldUrl;
+    return null;
+  }
+
   private onTrialPrepared = (payload: TrialPreparedPayload): void => {
     window.clearTimeout(this.trialTimer);
     this.trialTimer = 0;
@@ -2276,12 +2684,20 @@ export class Hud {
     this.applyState(payload.state, false);
 
     const endless = payload.mode === 'endless';
-    byId('trial-kicker').textContent = endless ? '无尽祟途 · 每五层换一祟厄' : '镇祟塔 · 祟试';
-    byId('trial-floor-label').textContent = endless
-      ? `无尽 · 第 ${payload.floorNumber} 层`
-      : `第 ${payload.floorNumber} 层 / 共 ${payload.totalFloors} 层`;
-    byId('trial-reward-label').textContent = endless ? (payload.recordAvailable ? '新界' : '已越') : '首胜';
-    byId('trial-reward').textContent = formatNumber(endless ? (payload.recordAvailable ? payload.floor.reward : 0) : payload.floor.reward);
+    const regionStage = payload.regionStage;
+    const regionName = regionStage ? (regionDefById(regionStage.regionId)?.name ?? '地域') : '';
+    byId('trial-kicker').textContent = regionStage
+      ? `${regionName}`
+      : endless ? '无尽祟途 · 每五层换一祟厄' : '镇祟塔 · 祟试';
+    byId('trial-floor-label').textContent = regionStage
+      ? regionStage.name
+      : endless
+        ? `无尽 · 第 ${payload.floorNumber} 层`
+        : `第 ${payload.floorNumber} 层 / 共 ${payload.totalFloors} 层`;
+    byId('trial-reward-label').textContent = regionStage ? '猎获度' : endless ? (payload.recordAvailable ? '新界' : '已越') : '首胜';
+    byId('trial-reward').textContent = regionStage
+      ? '丙 / 乙 / 甲'
+      : formatNumber(endless ? (payload.recordAvailable ? payload.floor.reward : 0) : payload.floor.reward);
     const affixBar = byId('trial-affix-bar');
     if (endless && payload.affix) {
       affixBar.hidden = false;
@@ -2305,10 +2721,24 @@ export class Hud {
     byId('trial-tip').textContent = '战策待定：选好战策，再入阵开战。';
     byId('trial-round').textContent = '战前';
     this.trialPanelEl.querySelectorAll('.trial-float').forEach((el) => el.remove());
-    this.trialPrepKickerEl.textContent = `${endless ? '无尽祟途' : '镇祟塔'} · 第 ${payload.floorNumber} 层 · 战前择策`;
+    this.trialPrepKickerEl.textContent = regionStage
+      ? `${regionName} · ${regionStage.name} · 战前择策`
+      : `${endless ? '无尽祟途' : '镇祟塔'} · 第 ${payload.floorNumber} 层 · 战前择策`;
     const enemy = payload.floor.enemy;
     const affixNote = payload.affix ? ` 祟厄「${payload.affix.name}」：${payload.affix.desc}` : '';
-    this.trialPrepSubEl.textContent = `${enemy.name}「${enemy.title}」挡在阵前。${payload.floor.hint}${affixNote}`;
+    if (regionStage) {
+      const modifierNotes = regionStage.modifiers.map((modifier) => {
+        if (modifier.kind === 'shield') return `敌方开场护盾 ${Math.round(modifier.ratio * 100)}%`;
+        if (modifier.kind === 'regen') return `敌方每 ${modifier.every} 回合回复 ${Math.round(modifier.ratio * 100)}%`;
+        if (modifier.kind === 'rift') return `半血后每回合双方各受 ${Math.round(modifier.ratio * 100)}% 最大气血`;
+        return '';
+      }).filter(Boolean).join(' · ');
+      const tierNote = regionStage.tiers.map((tier) => `${tier.label}：${tier.condition}`).join('；');
+      this.trialPrepSubEl.textContent = `${enemy.name}「${enemy.title}」挡在阵前。${regionStage.hint}`
+        + ` 限时 ${regionStage.roundCap} 回合。${modifierNotes ? `机关：${modifierNotes}。` : ''}${tierNote}`;
+    } else {
+      this.trialPrepSubEl.textContent = `${enemy.name}「${enemy.title}」挡在阵前。${payload.floor.hint}${affixNote}`;
+    }
     this.renderTrialPrepIntent(payload.intent);
     this.renderTrialSkillOptions();
     this.trialPrepOverlayEl.hidden = false;
@@ -2398,12 +2828,20 @@ export class Hud {
     this.applyState(payload.state, false);
 
     const endless = payload.mode === 'endless';
-    byId('trial-kicker').textContent = endless ? '无尽祟途 · 每五层换一祟厄' : '镇祟塔 · 祟试';
-    byId('trial-floor-label').textContent = endless
-      ? `无尽 · 第 ${payload.floorNumber} 层`
-      : `第 ${payload.floorNumber} 层 / 共 ${payload.totalFloors} 层`;
-    byId('trial-reward-label').textContent = endless ? (payload.recordAvailable ? '新界' : '已越') : '首胜';
-    byId('trial-reward').textContent = formatNumber(endless ? (payload.recordAvailable ? payload.floor.reward : 0) : payload.floor.reward);
+    const regionStage = payload.region?.stage ?? null;
+    const regionName = regionStage ? (regionDefById(regionStage.regionId)?.name ?? '地域') : '';
+    byId('trial-kicker').textContent = regionStage
+      ? regionName
+      : endless ? '无尽祟途 · 每五层换一祟厄' : '镇祟塔 · 祟试';
+    byId('trial-floor-label').textContent = regionStage
+      ? regionStage.name
+      : endless
+        ? `无尽 · 第 ${payload.floorNumber} 层`
+        : `第 ${payload.floorNumber} 层 / 共 ${payload.totalFloors} 层`;
+    byId('trial-reward-label').textContent = regionStage ? '猎获度' : endless ? (payload.recordAvailable ? '新界' : '已越') : '首胜';
+    byId('trial-reward').textContent = regionStage
+      ? '丙 / 乙 / 甲'
+      : formatNumber(endless ? (payload.recordAvailable ? payload.floor.reward : 0) : payload.floor.reward);
     const affixBar = byId('trial-affix-bar');
     if (endless && payload.affix) {
       affixBar.hidden = false;
@@ -2423,8 +2861,8 @@ export class Hud {
     byId('trial-skill-bar').classList.remove('is-triggered');
     byId('trial-next').textContent = '下一层';
     this.renderTrialUnit('player', payload.player, payload.result.playerMaxHp);
-    this.renderTrialUnit('enemy', payload.enemy, payload.result.enemyMaxHp);
-    this.applyTrialHp(payload.result.playerMaxHp, payload.result.playerMaxHp, payload.result.enemyMaxHp, payload.result.enemyMaxHp);
+    this.renderTrialUnit('enemy', payload.enemy, payload.result.enemyMaxHp, regionStage?.portrait);
+    this.applyTrialHp(payload.result.playerMaxHp, payload.result.playerMaxHp, payload.result.enemyMaxHp, payload.result.enemyMaxHp, payload.result.enemyShield);
     byId('trial-round').textContent = '第 1 回合';
     byId('trial-tip').textContent = '祟气涌动，自动过招中…';
     this.trialPanelEl.querySelectorAll('.trial-float').forEach((el) => el.remove());
@@ -2444,7 +2882,12 @@ export class Hud {
     this.trialTimer = window.setTimeout(() => this.playNextTrialEvent(), 520);
   };
 
-  private renderTrialUnit(side: 'player' | 'enemy', unit: TrialStartedPayload['player'], maxHp: number): void {
+  private renderTrialUnit(
+    side: 'player' | 'enemy',
+    unit: TrialStartedPayload['player'],
+    maxHp: number,
+    portrait?: BossPortraitId,
+  ): void {
     const prefix = `trial-${side}`;
     const sideEl = byId(`${prefix}-side`);
     sideEl.style.setProperty('--unit-color', unit.color);
@@ -2452,13 +2895,28 @@ export class Hud {
     byId(`${prefix}-name`).textContent = unit.name;
     byId(`${prefix}-title`).textContent = unit.title;
     byId(`${prefix}-glyph`).textContent = unit.glyph;
+    if (side === 'enemy') {
+      const url = this.bossPortraitUrl(portrait);
+      sideEl.classList.toggle('has-portrait', Boolean(url));
+      this.enemyPortraitEl.hidden = !url;
+      if (url) this.enemyPortraitEl.src = url;
+      else this.enemyPortraitEl.removeAttribute('src');
+    }
     byId(`${prefix}-hp-max`).textContent = formatNumber(maxHp);
     byId(`${prefix}-atk`).textContent = formatNumber(unit.stats.attack);
     byId(`${prefix}-def`).textContent = formatNumber(unit.stats.defense);
     byId(`${prefix}-agi`).textContent = formatNumber(unit.stats.agility);
   }
 
-  private applyTrialHp(playerHp: number, playerMaxHp: number, enemyHp: number, enemyMaxHp: number): void {
+  private applyTrialHp(
+    playerHp: number,
+    playerMaxHp: number,
+    enemyHp: number,
+    enemyMaxHp: number,
+    enemyShield = 0,
+  ): void {
+    this.enemyShieldEl.hidden = enemyShield <= 0;
+    this.enemyShieldValueEl.textContent = formatNumber(Math.max(0, enemyShield));
     byId('trial-player-hp').textContent = formatNumber(Math.max(0, playerHp));
     byId('trial-enemy-hp').textContent = formatNumber(Math.max(0, enemyHp));
     byId('trial-player-hp-max').textContent = formatNumber(playerMaxHp);
@@ -2523,8 +2981,38 @@ export class Hud {
       if (event.damage > 0) byId('trial-enemy-atk').textContent = formatNumber(event.damage);
       this.spawnTrialFloat(sourceSide, '狂祟', 'phase');
       audio.playTrialHit(true, true);
-      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
+      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp, event.enemyShield);
       this.appendTrialLog(`第${event.round}回合`, event.text, 'phase');
+      return;
+    }
+    if (event.kind === 'shield') {
+      // 敌方护盾：入场、重新凝出或被击破。
+      this.flashTrialClass(sourceSide, 'is-acting', 320);
+      const broken = /击破/.test(event.text);
+      this.spawnTrialFloat(targetSide, broken ? '破盾' : '护盾', 'shield');
+      audio.playClick();
+      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp, event.enemyShield);
+      this.appendTrialLog(`第${event.round}回合`, event.text, 'shield');
+      return;
+    }
+    if (event.kind === 'regen') {
+      // 敌方按回合回复：只提示回复量，不打断演出节奏。
+      this.flashTrialClass(sourceSide, 'is-acting', 300);
+      if (event.heal > 0) this.spawnTrialFloat(sourceSide, `调息 +${formatNumber(event.heal)}`, 'heal');
+      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp, event.enemyShield);
+      this.appendTrialLog(`第${event.round}回合`, event.text, 'regen');
+      return;
+    }
+    if (event.kind === 'rift') {
+      // 裂隙：双方同时掉血，拖时间对谁都没有好处。
+      this.flashTrialClass(playerSide, 'is-hit', 360);
+      this.flashTrialClass(enemySide, 'is-hit', 360);
+      this.spawnTrialFloat(playerSide, `裂隙 -${formatNumber(event.damage)}`, 'crit');
+      this.spawnTrialFloat(enemySide, '裂隙', 'phase');
+      byId('trial-tip').textContent = event.text;
+      audio.playTrialHit(true, true);
+      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp, event.enemyShield);
+      this.appendTrialLog(`第${event.round}回合`, event.text, 'rift');
       return;
     }
     if (event.kind === 'intent') {
@@ -2534,7 +3022,7 @@ export class Hud {
       this.spawnTrialFloat(sourceSide, `意图「${intentName}」`, 'intent');
       byId('trial-tip').textContent = `${event.text}。可择截脉断其势，或以磐石硬接。`;
       audio.playClick();
-      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
+      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp, event.enemyShield);
       this.appendTrialLog(`第${event.round}回合`, event.text, 'intent');
       return;
     }
@@ -2558,7 +3046,7 @@ export class Hud {
         this.spawnTrialFloat(sourceSide, skill.skillName, 'skill');
         audio.playTrialHit(false, true);
       }
-      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
+      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp, event.enemyShield);
       this.appendTrialLog(`第${event.round}回合`, event.text, 'skill');
       return;
     }
@@ -2581,7 +3069,7 @@ export class Hud {
       audio.playTrialHit(event.crit, event.kind !== 'attack');
     }
     if (event.shield > 0) this.spawnTrialFloat(playerSide, `罡气 -${formatNumber(event.shield)}`, 'shield');
-    this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
+    this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp, event.enemyShield);
     this.appendTrialLog(`第${event.round}回合`, event.text, event.kind);
   }
 
@@ -2623,7 +3111,7 @@ export class Hud {
     this.trialSkillTriggers = result.events.filter((event) => event.kind === 'skill').length;
     byId('trial-skill-count').textContent = this.trialSkillTriggers > 0 ? `已触发 ${this.trialSkillTriggers} 次` : '尚未触发';
     byId('trial-skill-bar').classList.toggle('is-triggered', this.trialSkillTriggers > 0);
-    this.applyTrialHp(result.playerHp, result.playerMaxHp, result.enemyHp, result.enemyMaxHp);
+    this.applyTrialHp(result.playerHp, result.playerMaxHp, result.enemyHp, result.enemyMaxHp, result.enemyShield);
     byId('trial-round').textContent = result.timedOut ? '劫数已尽' : `第 ${result.rounds} 回合`;
     const resultEl = byId('trial-result');
     resultEl.hidden = false;
@@ -2632,7 +3120,33 @@ export class Hud {
     byId<HTMLButtonElement>('trial-skip').hidden = true;
     const done = byId<HTMLButtonElement>('trial-done');
     done.hidden = false;
-    if (payload.mode === 'endless') {
+    if (payload.mode === 'region' && payload.region) {
+      const { stage, achieved, granted, rewardTexts, pendingSlotChoice, newTitles } = payload.region;
+      byId('trial-endless').hidden = true;
+      byId<HTMLButtonElement>('trial-next').hidden = true;
+      byId<HTMLButtonElement>('trial-retry').hidden = false;
+      byId<HTMLButtonElement>('trial-retry').textContent = '再猎一次';
+      done.textContent = result.victory ? '收下' : '退下';
+      const turnsLeft = Math.max(0, result.turnCap - result.turns);
+      if (result.victory) {
+        const tierText = achieved.map((tier) => tier.label).join(' / ');
+        byId('trial-result-title').textContent = achieved.length > 0 ? `猎获 · ${tierText}` : '猎获';
+        byId('trial-result-reward').textContent = granted.length > 0
+          ? rewardTexts.join(' · ')
+          : '此档奖励此前已领过 · 可复猎练手';
+        byId('trial-tip').textContent = `余 ${turnsLeft} 回合（上限 ${result.turnCap}）· 气血 ${Math.round((result.playerHp / Math.max(1, result.playerMaxHp)) * 100)}%。`
+          + (pendingSlotChoice ? '收下后可为猎获自选器位。' : '')
+          + (newTitles.length > 0 ? ' 已解锁新称号，可在顶栏更换。' : '');
+        byId('trial-result-seal').textContent = achieved.length > 0 ? achieved[achieved.length - 1].label : '胜';
+      } else {
+        byId('trial-result-title').textContent = result.timedOut ? '裂隙已合' : '力有不逮';
+        byId('trial-result-reward').textContent = result.timedOut
+          ? `${stage.roundCap} 回合内未能猎获`
+          : `未能猎获「${stage.enemy.name}」`;
+        byId('trial-tip').textContent = '可再猎一次，或退下整备。每档奖励只发一次，重复猎获不再重复发放。';
+        byId('trial-result-seal').textContent = '败';
+      }
+    } else if (payload.mode === 'endless') {
       byId('trial-endless').hidden = true;
       if (result.victory) {
         byId('trial-result-title').textContent = payload.firstClear ? '新界已越' : '祟退';
@@ -2704,11 +3218,20 @@ export class Hud {
     byId('trial-result').hidden = true;
     byId('trial-endless').hidden = true;
     if (hadActiveTrial || hadPrep) bus.emit(EVENTS.uiTrialClosed);
+    // 猎王甲档留下的「器位自选」猎获：关掉战斗后直接弹出选择，不让玩家错过。
+    if (hadActiveTrial && pendingGearRewardOf(this.currentState?.pendingGearStageId ?? null)) {
+      this.openSlotPicker();
+    }
   }
 
   private retryTrial(): void {
     if (!this.activeTrial) return;
+    const stageId = this.activeTrial.region?.stage.id ?? null;
     this.closeTrialPanel();
+    if (stageId) {
+      bus.emit(EVENTS.uiStartRegionStage, stageId);
+      return;
+    }
     bus.emit(EVENTS.uiStartTrial);
   }
 
@@ -2973,9 +3496,18 @@ export class Hud {
     this.critStatEl.textContent = `${Math.round(critChance * 100)}%`;
     const allTrialCleared = state.towerCleared >= TRIAL_FLOORS.length;
     const allJourneyClaimed = isJourneyAllClaimed(state);
-    this.honorTitleEl.textContent = allJourneyClaimed ? '建木行者' : allTrialCleared ? '镇祟真人' : '寻道';
-    this.honorTitleEl.classList.toggle('is-honor', allTrialCleared || allJourneyClaimed);
+    // 顶栏称号：玩家可自选（state.titleId），未选或未解锁时自动取已获得里最高的一档。
+    const shownTitle = resolveTitle(state);
+    this.honorTitleEl.textContent = shownTitle.name;
+    this.honorTitleEl.title = `当前称号「${shownTitle.name}」· 点击更换`;
+    this.honorTitleEl.classList.toggle('is-honor', allTrialCleared || allJourneyClaimed || shownTitle.rank >= 4);
     this.honorTitleEl.classList.toggle('is-journey-honor', allJourneyClaimed);
+    // 地域入口：有待领取的猎获时亮一个角标。
+    const pendingGear = pendingGearRewardOf(state.pendingGearStageId);
+    this.regionBadgeEl.hidden = !pendingGear;
+    this.regionBadgeEl.textContent = '1';
+    if (!this.titlePanelEl.hidden) this.renderTitlePanel(state);
+    if (!this.regionPanelEl.hidden) this.renderRegionPanel(state);
     const hudAvatar = document.querySelector<HTMLElement>('.hud-avatar');
     if (hudAvatar) {
       hudAvatar.classList.toggle('is-zhensu', allTrialCleared);

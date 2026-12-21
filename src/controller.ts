@@ -72,11 +72,17 @@ import {
   isTrialSkillId,
   trialBoonById,
   trialTelegraphForFloor,
+  AUTO_TITLE_ID,
+  TITLES,
+  grantTier,
+  isTitleUnlocked,
+  titleDefById,
   type GameState,
   type Item,
   type EndlessAffixDef,
   type EvolutionPathId,
   type RuneId,
+  type TitleId,
   type TrialBoonId,
   type TrialFloorDef,
   type TrialIntentDef,
@@ -84,6 +90,21 @@ import {
   type TrialSkillId,
   type TrialUnit,
 } from './rules';
+import {
+  achievedTiers,
+  deriveRegionState,
+  regionStages,
+  describeReward,
+  newlyAchievedTiers,
+  pendingGearRewardOf,
+  regionProgress,
+  regionStageById,
+  regionStageUnlocked,
+  stageOptionsOf,
+  tierIndexOf,
+  type RegionStageDef,
+  type StageTierDef,
+} from './regions';
 
 export type DropOutcome = 'new' | 'better' | 'duplicate';
 export type ChopSource = 'manual' | 'auto' | 'debug';
@@ -215,8 +236,8 @@ export interface TrialStartedPayload {
   floorIndex: number;
   floorNumber: number;
   totalFloors: number;
-  /** tower = 原十层镇祟塔；endless = 通关后的无尽祟途。 */
-  mode: 'tower' | 'endless';
+  /** tower = 原十层镇祟塔；endless = 通关后的无尽祟途；region = 地域关卡。 */
+  mode: 'tower' | 'endless' | 'region';
   /** 无尽祟途当前层生效的祟厄词缀；十层镇祟塔为 null。 */
   affix: EndlessAffixDef | null;
   /** 无尽模式：本层若胜利是否能刷新最高层并拿“新界首胜”奖励。 */
@@ -242,11 +263,30 @@ export interface TrialStartedPayload {
   boons: TrialBoonId[];
   endlessBest: number;
   state: GameState;
+  /** 地域关卡的结算摘要；塔与无尽为 null。 */
+  region: RegionBattleSummary | null;
+}
+
+/** 地域关卡一场战斗的结算摘要：达成了哪些档、这次发了哪些奖、区域状态怎么变。 */
+export interface RegionBattleSummary {
+  stage: RegionStageDef;
+  /** 本场达成的档（未取胜为空）。 */
+  achieved: StageTierDef[];
+  /** 本次新发奖的档（此前已发过的不再发）。 */
+  granted: StageTierDef[];
+  /** 本次实际发出的奖励文案。 */
+  rewardTexts: string[];
+  stateBefore: number;
+  stateAfter: number;
+  /** 本场是否留下了「器位自选」的待领猎获。 */
+  pendingSlotChoice: boolean;
+  /** 本场是否新解锁了称号。 */
+  newTitles: TitleId[];
 }
 
 /** 祟试开始前的「战前择策」：只含关卡预览与当前战策，尚未模拟战斗。 */
 export interface TrialPreparedPayload {
-  mode: 'tower' | 'endless';
+  mode: 'tower' | 'endless' | 'region';
   floorIndex: number;
   floorNumber: number;
   totalFloors: number;
@@ -259,6 +299,8 @@ export interface TrialPreparedPayload {
   intent: TrialIntentDef | null;
   skillId: TrialSkillId;
   state: GameState;
+  /** 地域关卡定义；塔与无尽为 null。 */
+  regionStage: RegionStageDef | null;
 }
 
 export interface EvolutionChangedPayload {
@@ -287,8 +329,10 @@ export class GameController {
   private trialPrepReady = false;
   /** 本次祟途（跨层保留，关闭 / 重试 / 刷新后清空）的吉签。 */
   private trialBoons: TrialBoonId[] = [];
-  /** 当前战斗属于原十层镇祟塔还是无尽祟途。 */
-  private trialMode: 'tower' | 'endless' = 'tower';
+  /** 当前战斗属于原十层镇祟塔、无尽祟途，还是某个地域关卡。 */
+  private trialMode: 'tower' | 'endless' | 'region' = 'tower';
+  /** 地域模式：当前开打的关卡 id。 */
+  private regionStageId: string | null = null;
   /** 无尽祟途：当前开打的层数（胜利后 +1）；失败后重新开始会按五层碑重置。 */
   private endlessFloor = ENDLESS_START_FLOOR;
   /** 刚赢下首通且还有下一层，等待玩家在界面三选一。 */
@@ -323,6 +367,9 @@ export class GameController {
     bus.on(EVENTS.uiReforgeRune, this.onReforgeRune);
     bus.on(EVENTS.uiToggleRuneLock, this.onToggleRuneLock);
     bus.on(EVENTS.uiStartTrial, this.onStartTrial);
+    bus.on(EVENTS.uiStartRegionStage, this.onStartRegionStage);
+    bus.on(EVENTS.uiSetTitle, this.onSetTitle);
+    bus.on(EVENTS.uiPickRegionSlot, this.onPickRegionSlot);
     bus.on(EVENTS.uiBeginTrial, this.onBeginTrial);
     bus.on(EVENTS.uiChooseTrialBoon, this.onChooseTrialBoon);
     bus.on(EVENTS.uiMultiChop, this.onMultiChop);
@@ -1272,6 +1319,10 @@ export class GameController {
 
   /** 应用本趟已选吉签后，在当前层数打一场祟试。 */
   private startTrialNow(): void {
+    if (this.trialMode === 'region') {
+      this.startRegionTrialNow();
+      return;
+    }
     if (this.trialMode === 'endless') {
       this.startEndlessTrialNow();
       return;
@@ -1330,6 +1381,7 @@ export class GameController {
       boons,
       endlessBest: this.state.endlessBest,
       state: this.state,
+      region: null,
     };
     bus.emit(EVENTS.trialStarted, payload);
   }
@@ -1388,6 +1440,7 @@ export class GameController {
       boons,
       endlessBest: this.state.endlessBest,
       state: this.state,
+      region: null,
     };
     bus.emit(EVENTS.trialStarted, payload);
   }
@@ -1414,6 +1467,27 @@ export class GameController {
   private emitTrialPrep(): void {
     const evolutionPath = this.state.evolutionPath;
     const evolutionStage = evolutionStageForRealm(this.state.realmLevel);
+    if (this.trialMode === 'region') {
+      const stage = regionStageById(this.regionStageId ?? '');
+      if (!stage) return;
+      const payload: TrialPreparedPayload = {
+        mode: 'region',
+        floorIndex: stage.index,
+        floorNumber: stage.index + 1,
+        totalFloors: regionStages(stage.regionId).length,
+        affix: null,
+        recordAvailable: true,
+        evolutionPath,
+        evolutionStage,
+        floor: regionFloorDef(stage),
+        intent: stage.intent ?? null,
+        skillId: this.state.trialSkill,
+        state: this.state,
+        regionStage: stage,
+      };
+      bus.emit(EVENTS.trialPrepared, payload);
+      return;
+    }
     if (this.trialMode === 'endless') {
       const floorNumber = Math.max(ENDLESS_START_FLOOR, Math.trunc(this.endlessFloor));
       const floor = endlessFloorDef(floorNumber);
@@ -1430,6 +1504,7 @@ export class GameController {
         intent: trialTelegraphForFloor(floor),
         skillId: this.state.trialSkill,
         state: this.state,
+        regionStage: null,
       };
       bus.emit(EVENTS.trialPrepared, payload);
       return;
@@ -1451,6 +1526,7 @@ export class GameController {
       intent: trialTelegraphForFloor(floor),
       skillId: this.state.trialSkill,
       state: this.state,
+      regionStage: null,
     };
     bus.emit(EVENTS.trialPrepared, payload);
   }
@@ -1505,12 +1581,188 @@ export class GameController {
     });
   };
 
+  /** 当前已解锁的称号 id 列表（结算前后对比用）。 */
+  private unlockedTitleIds(): TitleId[] {
+    return TITLES.filter((title) => isTitleUnlocked(this.state, title.id)).map((title) => title.id);
+  }
+
+  /* ---------------------------------------------------------------- 地域关卡 */
+
+  /** 从地域面板发起一场地域战斗：先校验解锁，再走与祟试相同的战前择策流程。 */
+  private onStartRegionStage = (stageId: unknown): void => {
+    if (this.revealOpen || this.trialActive || this.pendingDrop) return;
+    if (typeof stageId !== 'string') return;
+    const stage = regionStageById(stageId);
+    if (!stage) return;
+    if (!regionStageUnlocked(this.state, stage)) {
+      bus.emit(EVENTS.toast, { text: '此关尚未解锁', tone: 'warn' });
+      return;
+    }
+    this.cancelMultiChop();
+    this.trialMode = 'region';
+    this.regionStageId = stage.id;
+    this.trialBoons = [];
+    this.lastTrialCanContinue = false;
+    if (this.autoStartTrial) {
+      this.startRegionTrialNow();
+      return;
+    }
+    this.trialActive = true;
+    this.trialPrepReady = true;
+    this.emitTrialPrep();
+  };
+
+  /** 地域关卡开战：不发修为、不计日课，只按分档发奖并推进区域进度。 */
+  private startRegionTrialNow(): void {
+    const stage = regionStageById(this.regionStageId ?? '');
+    if (!stage) return;
+    const evolutionPath = this.state.evolutionPath;
+    const evolutionStage = evolutionStageForRealm(this.state.realmLevel);
+    const basePlayer = playerTrialUnit(this.state.equipped, this.state.tempers, this.state.rootLevel, this.state.realmLevel);
+    const player = applyEvolutionToTrialUnit(basePlayer, evolutionPath, evolutionStage);
+    const skillId = this.state.trialSkill;
+    const result = simulateTrial(
+      player,
+      stage.enemy,
+      this.random,
+      undefined,
+      skillId,
+      stage.intent,
+      stageOptionsOf(stage),
+    );
+
+    const progress = regionProgress(this.state, stage.regionId);
+    const stateBefore = progress.state;
+    const titlesBefore = this.unlockedTitleIds();
+    const achieved = achievedTiers(stage, result);
+    const granted = newlyAchievedTiers(stage, progress, result);
+    const rewardTexts: string[] = [];
+    let essenceGain = 0;
+    let chopChargesGain = 0;
+    let pendingSlotChoice = false;
+    for (const tier of granted) {
+      grantTier(progress, stage.index, tierIndexOf(tier.id));
+      for (const reward of tier.rewards) {
+        if (reward.kind === 'currency') {
+          if (reward.currency !== 'essence') continue; // 香火尚未启用
+          this.state.essence += reward.amount;
+          essenceGain += reward.amount;
+          rewardTexts.push(describeReward(reward));
+        } else if (reward.kind === 'charges') {
+          const gained = this.grantChopCharges(reward.amount);
+          chopChargesGain += gained;
+          rewardTexts.push(gained > 0 ? `桃露 ${gained}` : '桃露已满');
+        } else if (reward.kind === 'gear') {
+          if (reward.slotChoice) {
+            this.state.pendingGearStageId = stage.id;
+            pendingSlotChoice = true;
+            rewardTexts.push(`${describeReward(reward)}（待自选器位）`);
+          } else {
+            rewardTexts.push(this.grantRegionGear(reward.minQuality, reward.slotId, reward.rune));
+          }
+        } else if (reward.kind === 'title') {
+          rewardTexts.push(describeReward(reward));
+        }
+      }
+    }
+    if (result.victory && progress.cleared === stage.index) progress.cleared = stage.index + 1;
+    progress.state = Math.max(progress.state, deriveRegionState(stage.regionId, progress));
+    const newTitles = this.unlockedTitleIds().filter((id) => !titlesBefore.includes(id));
+
+    this.trialActive = true;
+    this.lastTrialCanContinue = false;
+    this.saveNow();
+
+    const payload: TrialStartedPayload = {
+      floorIndex: stage.index,
+      floorNumber: stage.index + 1,
+      totalFloors: regionStages(stage.regionId).length,
+      mode: 'region',
+      affix: null,
+      recordAvailable: true,
+      evolutionPath,
+      evolutionStage,
+      skillId,
+      intent: stage.intent ?? null,
+      floor: regionFloorDef(stage),
+      player,
+      enemy: stage.enemy,
+      result,
+      reward: essenceGain,
+      chopChargesGain,
+      firstClear: granted.length > 0,
+      hasNextFloor: progress.cleared < regionStages(stage.regionId).length,
+      boons: [],
+      endlessBest: this.state.endlessBest,
+      state: this.state,
+      region: {
+        stage,
+        achieved,
+        granted,
+        rewardTexts,
+        stateBefore,
+        stateAfter: progress.state,
+        pendingSlotChoice,
+        newTitles,
+      },
+    };
+    bus.emit(EVENTS.trialStarted, payload);
+  }
+
+  /** 地域猎获的遗物：直接入藏器匣；匣满则折成灵髓，不让奖励凭空消失。 */
+  private grantRegionGear(minQuality: number, slotId?: number, rune?: RuneId): string {
+    const item = createDrop(this.random, undefined, this.state.rootLevel, { minQuality, slotId, rune });
+    this.discoverRelicCodex(item);
+    if (this.state.stash.length < STASH_CAPACITY) {
+      this.state.stash.push(item);
+      return `遗物「${item.name}」入藏器匣`;
+    }
+    const essence = Math.max(1, Math.round(item.power * 0.12));
+    this.state.essence += essence;
+    return `藏器匣已满，遗物折为灵髓 ${essence}`;
+  }
+
+  /** 待领的「器位自选」猎获：玩家选定器位后立即发到藏器匣。 */
+  private onPickRegionSlot = (slotId: unknown): void => {
+    if (this.revealOpen) return;
+    const reward = pendingGearRewardOf(this.state.pendingGearStageId);
+    if (!reward || reward.kind !== 'gear') {
+      this.state.pendingGearStageId = null;
+      return;
+    }
+    if (typeof slotId !== 'number' || !Number.isInteger(slotId) || slotId < 0 || slotId >= SLOTS.length) return;
+    this.state.pendingGearStageId = null;
+    const text = this.grantRegionGear(reward.minQuality, slotId, reward.rune);
+    this.saveNow();
+    audio.playClick();
+    this.emitState('settings');
+    bus.emit(EVENTS.toast, { text: `猎获到手 · ${text}`, tone: 'reward' });
+  };
+
+  /** 玩家自选顶栏显示的称号；'auto' 表示自动取已解锁里最高的一档。 */
+  private onSetTitle = (id: unknown): void => {
+    if (typeof id !== 'string') return;
+    if (id !== AUTO_TITLE_ID) {
+      const def = titleDefById(id);
+      if (!def) return;
+      if (!isTitleUnlocked(this.state, def.id)) {
+        bus.emit(EVENTS.toast, { text: `尚未获得「${def.name}」`, tone: 'warn' });
+        return;
+      }
+    }
+    this.state.titleId = id;
+    this.saveNow();
+    audio.playClick();
+    this.emitState('settings');
+  };
+
   private onTrialClosed = (): void => {
     this.trialActive = false;
     this.trialPrepReady = false;
     this.trialBoons = [];
     this.lastTrialCanContinue = false;
     this.trialMode = 'tower';
+    this.regionStageId = null;
     this.endlessFloor = ENDLESS_START_FLOOR;
   };
 
@@ -1553,4 +1805,9 @@ export class GameController {
       this.autoTimer = null;
     }
   }
+}
+
+/** 地域关卡复用祟试面板：把地域关卡包成同形状的楼层定义。 */
+function regionFloorDef(stage: RegionStageDef): TrialFloorDef {
+  return { enemy: stage.enemy, reward: 0, hint: stage.hint, intent: stage.intent };
 }

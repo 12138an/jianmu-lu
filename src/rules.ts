@@ -606,7 +606,13 @@ export const TRIAL_INTERRUPT_CHARGES = 2;
 export const TRIAL_INTERRUPT_COUNTER_RATIO = 1.2;
 
 export type TrialActor = 'player' | 'enemy';
-export type TrialEventKind = 'attack' | 'combo' | 'counter' | 'dodge' | 'stunned' | 'phase' | 'skill' | 'intent';
+/**
+ * shield = 敌方护盾被击破；regen = 敌方按回合回复；rift = 裂隙双方同时掉血。
+ * 这三种只在传了地域场景修正（stage）时出现；塔与无尽不传，因此不会出现。
+ */
+export type TrialEventKind =
+  | 'attack' | 'combo' | 'counter' | 'dodge' | 'stunned' | 'phase' | 'skill' | 'intent'
+  | 'shield' | 'regen' | 'rift';
 
 export interface TrialUnit {
   name: string;
@@ -630,6 +636,38 @@ export interface TrialEvent {
   hpEnemy: number;
   /** 本次伤害里被「罡气」护盾抵消的部分；没有护盾时为 0。 */
   shield: number;
+  /** 事件结算后敌方剩余护盾；没有护盾时为 0。 */
+  enemyShield: number;
+}
+
+/** 一场战斗的只读统计：供地域关卡的应验条件与猎获度分档判定，不改变任何结算。 */
+export interface TrialStats {
+  /** 玩家命中次数（含连击、反击与战技）。 */
+  playerHits: number;
+  playerDamage: number;
+  enemyDamage: number;
+  playerCrits: number;
+  enemyCrits: number;
+  /** 玩家成功闪避的次数。 */
+  playerDodges: number;
+  /** 敌方成功闪避的次数。 */
+  enemyDodges: number;
+  playerCombos: number;
+  playerCounters: number;
+  /** 玩家被击晕的次数。 */
+  playerStunned: number;
+  /** 敌方亮出意图预告的次数。 */
+  intentsAnnounced: number;
+  /** 意图真正生效的次数（蓄势/破甲命中，或守势挡下了玩家一击）。 */
+  intentsLanded: number;
+  /** 截脉截断意图的次数。 */
+  interrupts: number;
+  /** 击破敌方护盾的次数。 */
+  shieldsBroken: number;
+  /** 敌方本场总回复量（吸血 + 按回合回复）。 */
+  enemyHealed: number;
+  /** 玩家承受的重击次数（蓄势 / 祟爆）。 */
+  heavyHitsOnPlayer: number;
 }
 
 export interface TrialResult {
@@ -643,6 +681,65 @@ export interface TrialResult {
   enemyMaxHp: number;
   /** 战斗结束时玩家剩余的罡气护盾；没有护盾时为 0。 */
   playerShield: number;
+  /** 战斗结束时敌方剩余护盾；没有护盾时为 0。 */
+  enemyShield: number;
+  /** 本场用掉的出手数（一方出手一次记 1，与 turnCap 同单位）。 */
+  turns: number;
+  /** 本场的出手上限；不传场景修正时等于 TRIAL_MAX_TURNS。 */
+  turnCap: number;
+  stats: TrialStats;
+}
+
+/** 地域词缀：只作用于地域关卡的敌人面板或场景修正，塔与无尽不使用。 */
+export type RegionAffixId = 'wangji' | 'wuming' | 'yisui' | 'old-nether' | 'new-nether';
+export interface RegionAffixDef {
+  id: RegionAffixId;
+  glyph: string;
+  name: string;
+  desc: string;
+  attackMul?: number;
+  lifesteal?: number;
+  counter?: number;
+  shieldRatio?: number;
+  regen?: { every: number; ratio: number };
+}
+export const REGION_AFFIXES: readonly RegionAffixDef[] = [
+  { id: 'yisui', glyph: '溢', name: '溢祟', desc: '裂隙未合：敌方攻击 +10%', attackMul: 1.1 },
+  { id: 'wuming', glyph: '无', name: '无名', desc: '昆仑旧名未录全：敌方每 2 回合回复 2% 最大气血', regen: { every: 2, ratio: 0.02 } },
+  { id: 'wangji', glyph: '妄', name: '妄记', desc: '旧录未靖：敌方吸血 +8%', lifesteal: 0.08 },
+  { id: 'old-nether', glyph: '旧', name: '旧幽冥日', desc: '敌方吸血 +10%，每回合回复 1.5% 最大气血', lifesteal: 0.1, regen: { every: 1, ratio: 0.015 } },
+  { id: 'new-nether', glyph: '新', name: '新幽冥日', desc: '敌方开场护盾 12%，反击 +10%', shieldRatio: 0.12, counter: 0.1 },
+];
+export function regionAffixById(id: string): RegionAffixDef | undefined {
+  return REGION_AFFIXES.find((affix) => affix.id === id);
+}
+/** 把词缀的面板部分作用到敌方单位上（纯函数；护盾与回复走场景修正）。 */
+export function applyRegionAffixToUnit(unit: TrialUnit, affix: RegionAffixDef | undefined): TrialUnit {
+  if (!affix) return unit;
+  const stats = { ...unit.stats };
+  if (affix.attackMul) stats.attack = Math.max(1, Math.round(stats.attack * affix.attackMul));
+  if (affix.lifesteal) stats.lifesteal = Math.min(BATTLE_STAT_CAPS.lifesteal, stats.lifesteal + affix.lifesteal);
+  if (affix.counter) stats.counter = Math.min(BATTLE_STAT_CAPS.counter, stats.counter + affix.counter);
+  return { ...unit, stats };
+}
+
+/**
+ * 地域场景修正：只作用于地域关卡。塔与无尽不传 stage，因此行为与旧版逐位一致。
+ * shield  = 敌方开场护盾（占最大气血比例，先于气血抵消伤害，可被击破多次）
+ * regen   = 敌方每 every 次出手后回复 ratio 最大气血
+ * rift    = 敌方气血首次降到 at 以下后，每回合双方各受 ratio 最大气血伤害
+ * affix   = 地域词缀（面板部分已在开战前作用；这里只取护盾与回复）
+ */
+export type StageModifier =
+  | { kind: 'shield'; ratio: number; renewEvery?: number }
+  | { kind: 'regen'; every: number; ratio: number }
+  | { kind: 'rift'; at: number; ratio: number }
+  | { kind: 'affix'; id: RegionAffixId };
+
+export interface TrialStageOptions {
+  /** 出手上限；缺省为 TRIAL_MAX_TURNS（塔与无尽的现行值）。 */
+  roundCap?: number;
+  modifiers?: readonly StageModifier[];
 }
 
 /**
@@ -1386,6 +1483,7 @@ export function simulateTrial(
   boss?: TrialBossDef,
   skillId: TrialSkillId = 'sunder',
   intent?: TrialIntentDef,
+  stage?: TrialStageOptions,
 ): TrialResult {
   const p: ItemStats = { ...player.stats };
   const e: ItemStats = { ...enemy.stats };
@@ -1412,6 +1510,60 @@ export function simulateTrial(
   let playerShield = skillId === 'bulwark' ? Math.max(1, Math.round(playerMaxHp * TRIAL_BULWARK_SHIELD_RATIO)) : 0;
   /** 截脉·断势诀：本场剩余可打断次数。 */
   let interruptCharges = skillId === 'interrupt' ? TRIAL_INTERRUPT_CHARGES : 0;
+
+  // —— 地域场景修正（不传 stage 时以下全部为空，塔与无尽行为不变）——
+  const modifiers: readonly StageModifier[] = stage?.modifiers ?? [];
+  const turnCap = Math.max(2, Math.trunc(stage?.roundCap ?? TRIAL_MAX_TURNS));
+  let enemyShield = 0;
+  let enemyShieldMax = 0;
+  let shieldRenewEvery = 0;
+  let regenEvery = 0;
+  let regenRatio = 0;
+  let riftAt = 0;
+  let riftRatio = 0;
+  let riftActive = false;
+  for (const modifier of modifiers) {
+    if (modifier.kind === 'shield') {
+      enemyShield = Math.max(1, Math.round(enemyMaxHp * modifier.ratio));
+      enemyShieldMax = enemyShield;
+      shieldRenewEvery = Math.max(0, Math.trunc(modifier.renewEvery ?? 0));
+    } else if (modifier.kind === 'regen') {
+      regenEvery = Math.max(1, Math.trunc(modifier.every));
+      regenRatio = modifier.ratio;
+    } else if (modifier.kind === 'rift') {
+      riftAt = modifier.at;
+      riftRatio = modifier.ratio;
+    } else if (modifier.kind === 'affix') {
+      const affix = regionAffixById(modifier.id);
+      if (affix?.shieldRatio) {
+        enemyShield = Math.max(1, Math.round(enemyMaxHp * affix.shieldRatio));
+        enemyShieldMax = enemyShield;
+      }
+      if (affix?.regen) {
+        regenEvery = Math.max(1, Math.trunc(affix.regen.every));
+        regenRatio = affix.regen.ratio;
+      }
+    }
+  }
+
+  const stats: TrialStats = {
+    playerHits: 0,
+    playerDamage: 0,
+    enemyDamage: 0,
+    playerCrits: 0,
+    enemyCrits: 0,
+    playerDodges: 0,
+    enemyDodges: 0,
+    playerCombos: 0,
+    playerCounters: 0,
+    playerStunned: 0,
+    intentsAnnounced: 0,
+    intentsLanded: 0,
+    interrupts: 0,
+    shieldsBroken: 0,
+    enemyHealed: 0,
+    heavyHitsOnPlayer: 0,
+  };
 
   const other = (who: TrialActor): TrialActor => (who === 'player' ? 'enemy' : 'player');
   const statOf = (who: TrialActor): ItemStats => (who === 'player' ? p : e);
@@ -1441,11 +1593,15 @@ export function simulateTrial(
       hpPlayer: playerHp,
       hpEnemy: enemyHp,
       shield,
+      enemyShield,
     });
   };
 
   if (playerShield > 0) {
     push('player', 'player', 'skill', 0, false, 0, false, `战技·不动罡！${player.name}凝出 ${playerShield} 点罡气`);
+  }
+  if (enemyShield > 0) {
+    push('enemy', 'enemy', 'shield', 0, false, 0, false, `${enemy.name}披着 ${enemyShield} 点护盾入场`);
   }
 
   const rawDamage = (attack: number, defense: number): number =>
@@ -1466,6 +1622,8 @@ export function simulateTrial(
     const defender = statOf(target);
     const dodgeChance = Math.min(0.8, Math.max(0, defender.dodge));
     if (!ignoreDodge && dodgeChance > 0 && rand() < dodgeChance) {
+      if (target === 'player') stats.playerDodges += 1;
+      else stats.enemyDodges += 1;
       push(source, target, 'dodge', 0, false, 0, false, `${nameOf(source)}出手，${nameOf(target)}闪开了`);
       return false;
     }
@@ -1477,13 +1635,36 @@ export function simulateTrial(
     if (crit) damage = Math.round(damage * TRIAL_CRIT_MULTIPLIER);
     const guarded = target === 'enemy' && enemyGuardPower > 0;
     if (guarded) damage = Math.max(1, Math.round(damage * (1 - enemyGuardPower)));
+    if (guarded) stats.intentsLanded += 1;
     /** 罡气先于气血抵消伤害。 */
     const shieldAbsorbed = target === 'player' && playerShield > 0 ? Math.min(playerShield, damage) : 0;
     if (shieldAbsorbed > 0) playerShield -= shieldAbsorbed;
+    /** 敌方护盾同样先于气血抵消伤害；被击破时记一次「破盾」。 */
+    const enemyShieldAbsorbed = target === 'enemy' && enemyShield > 0 ? Math.min(enemyShield, damage) : 0;
+    let shieldBroken = false;
+    if (enemyShieldAbsorbed > 0) {
+      enemyShield -= enemyShieldAbsorbed;
+      if (enemyShield <= 0) {
+        enemyShield = 0;
+        shieldBroken = true;
+        stats.shieldsBroken += 1;
+      }
+    }
     const targetBefore = target === 'player' ? playerHp : enemyHp;
-    const actualDamage = Math.min(targetBefore, Math.max(0, damage - shieldAbsorbed));
+    const actualDamage = Math.min(targetBefore, Math.max(0, damage - shieldAbsorbed - enemyShieldAbsorbed));
     if (target === 'player') playerHp = Math.max(0, playerHp - actualDamage);
     else enemyHp = Math.max(0, enemyHp - actualDamage);
+    if (source === 'player') {
+      stats.playerHits += 1;
+      stats.playerDamage += actualDamage;
+      if (crit) stats.playerCrits += 1;
+      if (kind === 'combo') stats.playerCombos += 1;
+      if (kind === 'counter') stats.playerCounters += 1;
+    } else {
+      stats.enemyDamage += actualDamage;
+      if (crit) stats.enemyCrits += 1;
+      if (heavy && target === 'player') stats.heavyHitsOnPlayer += 1;
+    }
 
     let heal = 0;
     const lifesteal = Math.min(0.8, Math.max(0, attacker.lifesteal));
@@ -1494,6 +1675,7 @@ export function simulateTrial(
       if (heal > 0) {
         if (source === 'player') playerHp += heal;
         else enemyHp += heal;
+        if (source === 'enemy') stats.enemyHealed += heal;
       }
     }
 
@@ -1503,6 +1685,7 @@ export function simulateTrial(
     if (targetAfter > 0 && !stunned[target] && stunChance > 0 && rand() < stunChance) {
       stunned[target] = true;
       targetStunned = true;
+      if (target === 'player') stats.playerStunned += 1;
     }
 
     let text: string;
@@ -1516,9 +1699,13 @@ export function simulateTrial(
     if (pierce > 0) text += '（破甲）';
     if (guarded) text += '（守势减伤）';
     if (shieldAbsorbed > 0) text += `（罡气抵消 ${shieldAbsorbed}）`;
+    if (enemyShieldAbsorbed > 0) text += `（护盾抵消 ${enemyShieldAbsorbed}）`;
     if (targetStunned) text += '，击晕！';
     if (heal > 0) text += `，吸血 +${heal}`;
     push(source, target, kind, damage, crit, heal, targetStunned, text, shieldAbsorbed);
+    if (shieldBroken) {
+      push(source, target, 'shield', 0, false, 0, false, `${nameOf(target)}的护盾被击破了`);
+    }
     // 战策·回春/镇岳在承伤后立即响应（每场一次）；裂空斩在 takeTurn 中按出手次数追加。
     if (target === 'player' && skillId === 'aegis' && !aegisUsed && playerHp <= 0) {
       aegisUsed = true;
@@ -1560,6 +1747,7 @@ export function simulateTrial(
       playerActions += 1;
     }
     const mainLanded = dealHit(who, 'attack', heavy, powerMultiplier, false, heavyLabel);
+    if (who === 'enemy' && mainLanded && (heavy || enemyPierce > 0)) stats.intentsLanded += 1;
     enemyPierce = 0;
     const targetAliveAfterMain = (target === 'player' ? playerHp : enemyHp) > 0;
 
@@ -1582,14 +1770,30 @@ export function simulateTrial(
     if (who === 'enemy' && telegraph && playerHp > 0 && enemyHp > 0 && enemyTurns % telegraph.every === telegraph.every - 1) {
       intentPending = telegraph;
       if (telegraph.id === 'guard') enemyGuardPower = telegraph.power;
+      stats.intentsAnnounced += 1;
       push('enemy', 'enemy', 'intent', 0, false, 0, false, `${enemy.name}${telegraph.announce}`);
       if (skillId === 'interrupt' && interruptCharges > 0) {
         interruptCharges -= 1;
         intentPending = null;
         enemyGuardPower = 0;
+        stats.interrupts += 1;
         push('player', 'enemy', 'skill', 0, false, 0, false, `战技·断势诀！${player.name}截断了「${telegraph.name}」`);
         // 截断后反震一击：无视闪避，不触发连击与反击。
         dealHit('player', 'skill', false, TRIAL_INTERRUPT_COUNTER_RATIO, true, '祟爆', '断势诀');
+      }
+    }
+
+    // 地域场景修正：敌方按回合回复、护盾重凝（都只在传了 stage 时发生）。
+    if (who === 'enemy' && playerHp > 0 && enemyHp > 0) {
+      if (regenRatio > 0 && enemyTurns % regenEvery === 0 && enemyHp < enemyMaxHp) {
+        const healed = Math.max(1, Math.min(enemyMaxHp - enemyHp, Math.round(enemyMaxHp * regenRatio)));
+        enemyHp += healed;
+        stats.enemyHealed += healed;
+        push('enemy', 'enemy', 'regen', 0, false, healed, false, `${enemy.name}调息，回复 ${healed} 点气血`);
+      }
+      if (shieldRenewEvery > 0 && enemyShield <= 0 && enemyTurns % shieldRenewEvery === 0) {
+        enemyShield = enemyShieldMax;
+        push('enemy', 'enemy', 'shield', 0, false, 0, false, `${enemy.name}重新凝出 ${enemyShield} 点护盾`);
       }
     }
   };
@@ -1605,7 +1809,7 @@ export function simulateTrial(
   };
 
   let turn: TrialActor = p.agility >= e.agility ? 'player' : 'enemy';
-  while (turns < TRIAL_MAX_TURNS && playerHp > 0 && enemyHp > 0) {
+  while (turns < turnCap && playerHp > 0 && enemyHp > 0) {
     if (stunned[turn]) {
       stunned[turn] = false;
       push(turn, turn, 'stunned', 0, false, 0, false, `${nameOf(turn)}被震住了，这一回合无法出手`);
@@ -1615,6 +1819,22 @@ export function simulateTrial(
     turns += 1;
     checkBossEnrage();
     if (playerHp <= 0 || enemyHp <= 0) break;
+    // 裂隙：敌方气血首次降到阈值以下后，每满一回合双方各掉一截气血（地域关卡专用）。
+    if (riftRatio > 0 && playerHp > 0 && enemyHp > 0) {
+      if (!riftActive && enemyHp <= enemyMaxHp * riftAt) {
+        riftActive = true;
+        push('enemy', 'enemy', 'phase', 0, false, 0, false, `${enemy.name}撕开裂隙——此后每回合双方各受 ${Math.round(riftRatio * 100)}% 最大气血伤害`);
+      }
+      if (riftActive && turns % 2 === 0) {
+        const playerLoss = Math.min(playerHp, Math.max(1, Math.round(playerMaxHp * riftRatio)));
+        const enemyLoss = Math.min(enemyHp, Math.max(1, Math.round(enemyMaxHp * riftRatio)));
+        playerHp = Math.max(0, playerHp - playerLoss);
+        enemyHp = Math.max(0, enemyHp - enemyLoss);
+        stats.enemyDamage += playerLoss;
+        push('enemy', 'player', 'rift', playerLoss, false, 0, false, `裂隙吞蚀：${player.name}失去 ${playerLoss} 点气血，${enemy.name}失去 ${enemyLoss} 点气血`);
+        if (playerHp <= 0 || enemyHp <= 0) break;
+      }
+    }
     turn = other(turn);
   }
 
@@ -1629,6 +1849,10 @@ export function simulateTrial(
     playerMaxHp,
     enemyMaxHp,
     playerShield,
+    enemyShield,
+    turns,
+    turnCap,
+    stats,
   };
 }
 
@@ -1738,6 +1962,12 @@ export interface GameState {
   stash: Item[];
   /** 三套换装预设：保存整套十二器与器位器阶；null 表示空预设。 */
   gearPresets: (GearPresetSnapshot | null)[];
+  /** 顶栏显示的称号；'auto' = 自动取已解锁里最高的一档。旧存档没有此字段时按 auto 处理。 */
+  titleId: string;
+  /** 四个地域的进度；地域玩法尚未接入时保持初始值。 */
+  regions: Record<RegionId, RegionProgress>;
+  /** 待玩家自选器位领取的地域猎获（关卡 id）；null 表示没有待领。 */
+  pendingGearStageId: string | null;
   autoChop: boolean;
   soundOn: boolean;
 }
@@ -1908,6 +2138,14 @@ export function createInitialState(): GameState {
     endlessBest: 0,
     stash: [],
     gearPresets: Array.from({ length: GEAR_PRESET_COUNT }, () => null),
+    titleId: AUTO_TITLE_ID,
+    regions: {
+      jiuzhou: createRegionProgress(),
+      yushan: createRegionProgress(),
+      dahuang: createRegionProgress(),
+      haoli: createRegionProgress(),
+    },
+    pendingGearStageId: null,
     autoChop: false,
     soundOn: true,
   };
@@ -2045,6 +2283,147 @@ export function isJourneyAllClaimed(state: GameState): boolean {
   return (state.journeyClaimedMask & JOURNEY_FULL_MASK) === JOURNEY_FULL_MASK;
 }
 
+/* ---------------------------------------------------------------- 货币（香火为预留位） */
+
+/**
+ * 货币注册表。所有奖励与消耗都通过 currency 字段声明，不写死「灵髓」。
+ * 香火（incense）目前只是预留位：未启用前余额恒为 0、不能作为消耗；
+ * 将来鬼市契迁到香火时，只需把对应条目改成 incense 并补上存档字段。
+ */
+export type CurrencyId = 'essence' | 'incense';
+export interface CurrencyDef {
+  id: CurrencyId;
+  name: string;
+  glyph: string;
+  /** 是否已启用；未启用的货币余额恒为 0，也不会出现在任何奖励或消耗里。 */
+  available: boolean;
+  note: string;
+}
+export const CURRENCIES: readonly CurrencyDef[] = [
+  { id: 'essence', name: '灵髓', glyph: '髓', available: true, note: '现行通用货币：养根、淬炼、洗炼、纳灵都用它。' },
+  { id: 'incense', name: '香火', glyph: '香', available: false, note: '预留位：尚未启用。将来鬼市契可从灵髓迁到这里。' },
+];
+export function currencyDef(id: CurrencyId): CurrencyDef {
+  return CURRENCIES.find((currency) => currency.id === id) ?? CURRENCIES[0];
+}
+export function isCurrencyAvailable(id: CurrencyId): boolean {
+  return currencyDef(id).available;
+}
+/** 读取某种货币的余额；未启用的货币恒为 0。 */
+export function currencyBalance(state: GameState, id: CurrencyId): number {
+  if (!isCurrencyAvailable(id)) return 0;
+  return id === 'essence' ? state.essence : 0;
+}
+/** 货币的展示文案，例如「灵髓 120」。 */
+export function formatCurrencyAmount(id: CurrencyId, amount: number): string {
+  return `${currencyDef(id).name} ${Math.max(0, Math.trunc(amount))}`;
+}
+
+/* ---------------------------------------------------------------- 地域进度（存档字段） */
+
+export const REGION_IDS = ['jiuzhou', 'yushan', 'dahuang', 'haoli'] as const;
+export type RegionId = (typeof REGION_IDS)[number];
+/** 猎获度分档：丙 = 取胜；乙 / 甲 由地域关卡自己定义条件。 */
+export const TIER_IDS = ['丙', '乙', '甲'] as const;
+export type TierId = (typeof TIER_IDS)[number];
+export const TIER_COUNT = TIER_IDS.length;
+
+/** 单个地域的进度。关卡与分档按各自数据表的顺序编号，位掩码按序占位。 */
+export interface RegionProgress {
+  /** 已通过的最高关卡序号（0 = 一关未过）。 */
+  cleared: number;
+  /** 每关一个分档掩码：第 i 位为 1 表示 TIER_IDS[i] 已达成并领过奖励。 */
+  tiers: number[];
+  /** 区域状态机当前状态序号（0 = 初始）。 */
+  state: number;
+}
+export function createRegionProgress(stageCount = 0): RegionProgress {
+  return { cleared: 0, tiers: Array.from({ length: Math.max(0, stageCount) }, () => 0), state: 0 };
+}
+/**
+ * 各地域状态机的状态序号。含义与跃迁条件写在 src/regions.ts 的区域定义里；
+ * 这里只放序号，供存档与称号判定使用。
+ */
+export const REGION_STATE = {
+  jiuzhou: { unvisited: 0, pacified: 1 },
+  yushan: { unvisited: 0, bothForms: 1 },
+  dahuang: { unvisited: 0, entered: 1, hunted: 2, kingBloodied: 3, riftSealed: 4 },
+  haoli: { unvisited: 0, regular: 1 },
+} as const;
+export function regionProgressOf(state: GameState, regionId: RegionId): RegionProgress {
+  return state.regions[regionId];
+}
+export function isTierGranted(progress: RegionProgress, stageIndex: number, tierIndex: number): boolean {
+  const mask = progress.tiers[stageIndex] ?? 0;
+  return (mask & (1 << tierIndex)) !== 0;
+}
+export function grantTier(progress: RegionProgress, stageIndex: number, tierIndex: number): boolean {
+  const mask = progress.tiers[stageIndex] ?? 0;
+  if ((mask & (1 << tierIndex)) !== 0) return false;
+  progress.tiers[stageIndex] = mask | (1 << tierIndex);
+  return true;
+}
+
+/* ---------------------------------------------------------------- 称号 */
+
+/**
+ * 称号注册表。玩家可自行选择顶栏显示哪一个（state.titleId，'auto' = 自动取最高一档）。
+ * 地域称号的解锁条件由地域进度推导；地域尚未接入时保持未得。
+ */
+export type TitleId = 'xundao' | 'zhensui' | 'jianmu' | 'luyi' | 'kunlun' | 'liehuang' | 'guishi';
+export const AUTO_TITLE_ID = 'auto';
+export interface TitleDef {
+  id: TitleId;
+  name: string;
+  /** 获得条件的一句话说明，界面上直接显示。 */
+  condition: string;
+  /** 自动模式下的优先级：数字大的优先显示。 */
+  rank: number;
+}
+export const TITLES: readonly TitleDef[] = [
+  { id: 'xundao', name: '寻道', condition: '初入建木残根即可使用', rank: 1 },
+  { id: 'zhensui', name: '镇祟真人', condition: '镇祟塔十层皆净', rank: 2 },
+  { id: 'jianmu', name: '建木行者', condition: '二十一条行记全部领取', rank: 3 },
+  { id: 'luyi', name: '录异人', condition: '九州方国 · 旧录异司「已靖」', rank: 4 },
+  { id: 'kunlun', name: '昆仑录客', condition: '玉山 · 昆仑旧祀双相录全', rank: 5 },
+  { id: 'liehuang', name: '猎荒者', condition: '大荒 · 四极裂隙猎王甲档', rank: 6 },
+  { id: 'guishi', name: '鬼市熟客', condition: '蒿里 · 幽都鬼市成交三张契', rank: 7 },
+];
+export function titleDefById(id: string): TitleDef | undefined {
+  return TITLES.find((title) => title.id === id);
+}
+/** 某个称号是否已获得。 */
+export function isTitleUnlocked(state: GameState, id: TitleId): boolean {
+  switch (id) {
+    case 'xundao':
+      return true;
+    case 'zhensui':
+      return state.towerCleared >= TRIAL_FLOORS.length;
+    case 'jianmu':
+      return isJourneyAllClaimed(state);
+    case 'luyi':
+      return state.regions.jiuzhou.state >= REGION_STATE.jiuzhou.pacified;
+    case 'kunlun':
+      return state.regions.yushan.state >= REGION_STATE.yushan.bothForms;
+    case 'liehuang':
+      return state.regions.dahuang.state >= REGION_STATE.dahuang.riftSealed;
+    case 'guishi':
+      return state.regions.haoli.state >= REGION_STATE.haoli.regular;
+    default:
+      return false;
+  }
+}
+export function unlockedTitles(state: GameState): TitleDef[] {
+  return TITLES.filter((title) => isTitleUnlocked(state, title.id));
+}
+/** 玩家当前应当显示的称号：选了具体的就用具体的（未解锁则回落自动），否则取已解锁里 rank 最高的。 */
+export function resolveTitle(state: GameState): TitleDef {
+  const chosen = state.titleId === AUTO_TITLE_ID ? undefined : titleDefById(state.titleId);
+  if (chosen && isTitleUnlocked(state, chosen.id)) return chosen;
+  const unlocked = unlockedTitles(state);
+  return unlocked.reduce<TitleDef>((best, title) => (title.rank > best.rank ? title : best), TITLES[0]);
+}
+
 export function clampRealmLevel(value: number): number {
   return Math.min(REALMS.length - 1, Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0)));
 }
@@ -2118,32 +2497,55 @@ export function rootUpgradeCost(rootLevel: number): number | null {
   return ROOT_UPGRADE_COSTS[level - 1];
 }
 
-export function rollQuality(rand: () => number = Math.random, rootLevel = 1): number {
+/**
+ * 按根脉权重掷品质。传了 minQuality 时只在不低于该品质的范围里重新归一化后掷，
+ * 用来实现地域奖励的「品质下限保底」。
+ */
+export function rollQuality(rand: () => number = Math.random, rootLevel = 1, minQuality = 0): number {
   const weights = ROOT_LEVELS[clampRootLevel(rootLevel) - 1].weights;
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const floor = clampQuality(minQuality);
+  const usable = weights.map((weight, index) => (index >= floor ? weight : 0));
+  const total = usable.reduce((sum, weight) => sum + weight, 0);
+  if (total <= 0) {
+    // 根脉太低、该品质尚未解锁：直接给下限品质（保底优先于根脉上限）。
+    return floor;
+  }
   let roll = rand() * total;
-  for (let i = 0; i < weights.length; i += 1) {
-    if (weights[i] <= 0) continue;
-    roll -= weights[i];
+  for (let i = 0; i < usable.length; i += 1) {
+    if (usable[i] <= 0) continue;
+    roll -= usable[i];
     if (roll <= 0) return i;
   }
-  for (let i = weights.length - 1; i >= 0; i -= 1) {
-    if (weights[i] > 0) return i;
+  for (let i = usable.length - 1; i >= 0; i -= 1) {
+    if (usable[i] > 0) return i;
   }
   return 0;
+}
+
+/** 定向掉落：品质下限、指定器位、指定器纹。地域奖励用；不传时与旧行为完全一致。 */
+export interface DropOptions {
+  /** 品质下限（0–8）；按根脉权重重新归一化后只在不低于该品质的范围里掷。 */
+  minQuality?: number;
+  slotId?: number;
+  rune?: RuneId;
 }
 
 export function createDrop(
   rand: () => number = Math.random,
   forcedQuality?: number,
   rootLevel = 1,
+  options: DropOptions = {},
 ): Item {
-  const qualityIndex = clampQuality(forcedQuality ?? rollQuality(rand, rootLevel));
-  const slotId = Math.floor(rand() * SLOTS.length);
+  const qualityIndex = clampQuality(
+    forcedQuality ?? rollQuality(rand, rootLevel, options.minQuality ?? 0),
+  );
+  const slotId = options.slotId !== undefined && options.slotId >= 0 && options.slotId < SLOTS.length
+    ? Math.trunc(options.slotId)
+    : Math.floor(rand() * SLOTS.length);
   const prefix = DROP_PREFIXES[Math.floor(rand() * DROP_PREFIXES.length)];
   const basePower = QUALITY_POWER_BASE * Math.pow(QUALITY_POWER_STEP, qualityIndex);
   const power = Math.max(1, Math.round(basePower * (0.84 + rand() * 0.32)));
-  const rune = RUNE_IDS[Math.floor(rand() * RUNE_IDS.length)] ?? 'crit';
+  const rune = options.rune ?? RUNE_IDS[Math.floor(rand() * RUNE_IDS.length)] ?? 'crit';
   const stats = makeItemStats(rand, slotId, qualityIndex, power);
   return {
     id: makeItemId(),
@@ -2306,9 +2708,41 @@ function parseSave(raw: unknown): GameState | null {
     endlessBest: clampInt(raw.endlessBest, 0, Number.MAX_SAFE_INTEGER, 0),
     stash,
     gearPresets,
+    titleId: normalizeTitleId(raw.titleId),
+    regions: normalizeRegions(raw.regions),
+    pendingGearStageId: typeof raw.pendingGearStageId === 'string' && raw.pendingGearStageId.length > 0 && raw.pendingGearStageId.length <= 64
+      ? raw.pendingGearStageId
+      : null,
     autoChop: raw.autoChop === true,
     soundOn: raw.soundOn !== false,
   };
+}
+
+/** 存档里的称号：只接受注册表里的 id 或 'auto'，其余一律按自动处理。 */
+function normalizeTitleId(value: unknown): string {
+  if (value === AUTO_TITLE_ID) return AUTO_TITLE_ID;
+  return typeof value === 'string' && titleDefById(value) ? value : AUTO_TITLE_ID;
+}
+
+const MAX_REGION_STAGES = 16;
+const MAX_REGION_STATE = 8;
+/** 旧存档没有地域字段：全部按初始进度补齐，数组长度以存档为准（缺位按 0 处理）。 */
+function normalizeRegions(value: unknown): Record<RegionId, RegionProgress> {
+  const result = {} as Record<RegionId, RegionProgress>;
+  for (const regionId of REGION_IDS) {
+    const raw = isRecord(value) ? value[regionId] : undefined;
+    if (!isRecord(raw)) {
+      result[regionId] = createRegionProgress();
+      continue;
+    }
+    const rawTiers = Array.isArray(raw.tiers) ? raw.tiers : [];
+    result[regionId] = {
+      cleared: clampInt(raw.cleared, 0, MAX_REGION_STAGES, 0),
+      tiers: rawTiers.slice(0, MAX_REGION_STAGES).map((mask) => clampInt(mask, 0, (1 << TIER_COUNT) - 1, 0)),
+      state: clampInt(raw.state, 0, MAX_REGION_STATE, 0),
+    };
+  }
+  return result;
 }
 
 function normalizeItem(value: unknown): Item | null {

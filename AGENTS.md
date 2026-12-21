@@ -57,14 +57,17 @@ docs/
   WORLD_BIBLE.md   世界观上位设定
   PROGRESSION.md   成长、节奏、里程碑
   ART_BIBLE.md     美术、动效、音频规范
+  REGIONS.md       地域与关卡设计稿（大荒已落地；九州/玉山/蒿里待接入）
 src/
   assets/               历史归档见 art_src/archive/（旧 AI 立绘已移出 src，不再加载）
+  assets/bosses/        地域 Boss 整身立绘（char_wuming / char_xiwangmu_true / char_xiwangmu_world，透明 WebP）
   main.ts          Phaser 启动、UI 缩放、全局键盘
   bus.ts           全局事件总线（Phaser.Events.EventEmitter 单例）
-  rules.ts         品质/部位/掉落/道行/存档等纯规则
-  controller.ts    游戏状态、自动叩木、掉落结算、存档、音效触发
+  rules.ts         品质/部位/掉落/道行/存档等纯规则；另含货币注册表、称号、地域进度、simulateTrial 的场景修正
+  regions.ts       地域内容层（纯数据 + 只读判定）：四图定义、大荒 5 关、奖励/分档/区域状态机/词缀；用 `./rules.ts` 显式扩展名导入，便于只读巡检直接加载
+  controller.ts    游戏状态、自动叩木、掉落结算、存档、音效触发、地域战斗与发奖、称号自选
   audio.ts         Web Audio 合成音效
-  ui/Hud.ts        DOM HUD、装备格、日志、调试面板、新录演出
+  ui/Hud.ts        DOM HUD、装备格、日志、调试面板、新录演出、称号/地域/器位自选面板
   game/ChopScene.ts  Phaser 场景：背景、建木、主角、粒子、年轮、演出
   game/art.ts      Canvas 2D 程序纹理：深青墨林背景、自然形态建木、粒子
   style.css        UI 样式
@@ -74,8 +77,10 @@ allow-phone.cmd    Windows 防火墙放行助手：自提权后运行 scripts/al
 scripts/allow-phone.ps1  移除同名旧规则并新建防火墙出入站放行（管理员权限，公共/专用均可，仅本子网）
 public/favicon.svg 页面图标
 scripts/smoke.mjs  浏览器验收脚本
+scripts/region-audit.mjs  只读地域数值巡检 + 塔/无尽回归比对（不参与构建）
 scripts/open-game.ps1  play.cmd 调用的浏览器启动器：轮询 5173 就绪后新开 Edge/Chrome 窗口
 art_src/            出图草稿、源图与提示词：不参与运行，不随构建发布
+art_src/boss-v1/    三张 Boss 立绘母图 + process_boss_art.py 去底裁切脚本 + processed-png 母版
 pnpm-workspace.yaml  pnpm 11 设置：hoisted linker、允许 esbuild 构建脚本
 ```
 
@@ -92,7 +97,9 @@ pnpm-workspace.yaml  pnpm 11 设置：hoisted linker、允许 esbuild 构建脚�
   - `equip-tempered`：控制器淬炼器位成功后发出，含 `slotId / previousLevel / level / cost / state`；HUD 用它刷新器格、器匣、道行并做轻闪。
   - `equip-rune-refined`：控制器器纹洗炼成功后发出，含 `slotId / previousRune / rune / cost / state`；HUD 刷新器纹与关联属性，器纹块闪金、器格轻闪。
   - `equip-rune-reforged`：定向重铸成功，`slotId / previousRune / rune / cost / state`；`equip-lock-toggled`：护纹切换，`slotId / locked / state`。
-  - `trial-started`：控制器算完一场祟试后发出，`TrialStartedPayload = { floorIndex, floorNumber, totalFloors, floor, player, enemy, result, reward, firstClear, hasNextFloor, state }`；HUD 用它播演出。
+  - `trial-started`：控制器算完一场祟试后发出，`TrialStartedPayload = { floorIndex, floorNumber, totalFloors, floor, player, enemy, result, reward, firstClear, hasNextFloor, mode: 'tower' | 'endless' | 'region', region, state }`；HUD 用它播演出。地域关卡的 `region` 摘要含 `stage / achieved / granted / rewardTexts / stateBefore / stateAfter / pendingSlotChoice / newTitles`。
+  - `trial-prepared`：战前预览，地域关卡多带 `mode: 'region'` 与 `regionStage: RegionStageDef | null`。
+  - `ui:start-region-stage`（stageId）、`ui:set-title`（titleId，含 `'auto'`）、`ui:pick-region-slot`（slotId）：HUD 发给控制器，分别对应开地域关卡、自选显示称号、领取待领的器位自选猎获。
   - `drop-choice`：正式掉落（非 forceDrop、非自动验收辅助）等待玩家决定时发出，`DropChoicePayload = { item, current, canEquip, powerBefore, powerOnEquip, powerOnDismantle, essenceOnDismantle, state }`；HUD 显示对比面板、场景播放掉落光柱/物品光团。`drop-resolved`：选择后发出完整 `ChopResult`，HUD 记日志、刷新器格；如品质为神/圣/道，之后再触发 `reveal`。
   - `chop-blocked`：桃露为 0 时 `chop` 发出，HUD 把大斧标成 `is-empty` 并显示红色提示 toast。`charge-tick` 每秒带 `{nextInMs}`，只让 HUD 刷新桃露倒计时/进度条；桃露真的增加时控制器另发 `state-sync`（reason `'charges'`）。`toast` 的 `{text,tone}` 用来显示晨露/纳灵/养根奖励与提醒（HUD 的 `#hud-toast`）。
   - `breakthrough`：`ui:breakthrough` 成功渡劫后发出，`BreakthroughPayload = { previousRealm, realmLevel, realmName, realmTitle, rewardEssence, rewardCharges, state }`；HUD 显示雷劫/破境 overlay，场景放金光、树震与星屑，音频 `audio.playBreakthrough()`。
@@ -101,6 +108,10 @@ pnpm-workspace.yaml  pnpm 11 设置：hoisted linker、允许 esbuild 构建脚�
 - 规则常量在 `src/rules.ts`：`QUALITIES`（9 档）、`SLOTS`（12 器）、`ROOT_LEVELS`（9 阶根脉及各自 9 档权重）、`ROOT_UPGRADE_COSTS`、`RING_SKILLS` + `ringSkillEffects(rootLevel)`（3/6/9 阶年轮技）、`RUNE_IDS` / `RUNES` / `runeValue` / `runeSummary` / `equipmentEffects(equipped)`（四类器纹与共鸣相加后封顶：crit 36%、essence 125%、ring 90%、auto 45%）、`RUNE_RESONANCE_THRESHOLDS = [3,6,9]`、`RUNE_RESONANCE_BONUSES`（crit +1/2/3%，essence +6/12/18%，ring +6/12/18%，auto +3/6/9%）、`RUNE_RESONANCE_LABELS`、`RUNE_RESONANCE_TIER_NAMES`、`runeCounts(equipped)`、`runeResonanceTier(count)`、`runeResonanceBonus(id,count)`、`nextRuneResonanceAt(count)`、`RUNE_REFINE_COSTS = [12,20,32,50,80,130,210,340,560]`、`runeRefineCost(qualityIndex)`、`RUNE_REFORGE_MULTIPLIER = 3`、`runeReforgeCost(qualityIndex)`、`rollDifferentRune(current,rand)`（保证不同）、`equipOutcome(current,candidate)`（`locked` 的当前遗物 → `'duplicate'`，否则按基础道行比较；null → `'new'`）、`autoChopIntervalMs(equipped)`、`BASE_ATTRIBUTES`（角色空装底子 攻16/生150/防5/敏8）、`BATTLE_STAT_IDS` / `BATTLE_STATS` / `BATTLE_STAT_CAPS`、`ItemStats`、`makeItemStats(rand,slotId,qualityIndex,power)`、`effectiveItemStats(item,temper)`、`characterAttributes(equipped,tempers)`（底子 + 装备，战斗属性封顶）、`totalCritChance(rootLevel,equipped,attributes)`、`formatRatePercent(value,digits)`、`MAX_TEMPER_LEVEL = 10`、`TEMPER_COSTS = [4,6,10,15,23,36,56,86,133,207]`、`temperCost`、`effectiveItemPower(item, temperLevel)`、`totalPower(equipped, tempers)`、`RING_NEED = 4`、`BASE_POWER = 12`、手动暴击基础 18%、自动间隔约 600ms；祟试：`TRIAL_FLOORS`、`TrialUnit`/`TrialEvent`/`TrialResult`、`playerTrialUnit(equipped,tempers,rootLevel)`、`simulateTrial(player,enemy,rand)`、`TRIAL_CRIT_MULTIPLIER = 1.6`、`TRIAL_MAX_TURNS = 60`（以代码为准）。
 - 品质由 `rollQuality(rand, rootLevel)` 按 `ROOT_LEVELS[rootLevel - 1].weights` 掷出；未解锁品质权重为 0，`createDrop` 接受 `rootLevel`。
 - 存档键：`jianmu-save-v6`（`GameState.version: 6`，含 `rootLevel`、`tempers[12]`、`Item.rune`、`Item.stats`、`Item.locked`、`towerCleared` 0–9）。`jianmu-save-v5` 自动迁移：已有属性/器阶/器纹/祟试层数原样保留，旧遗物补 `locked: false`；更早的 v4 旧档另补 `towerCleared: 0`，v3/v2/m0 再补 `stats`、`tempers` 全 0、FNV-1a 稳定哈希补器纹。迁移后写出 v6。改结构必须再升版本。曾短暂存在的木灵 v7：`loadState` 若发现 `jianmu-save-v7`，先按其最新进度迁回 v6（覆盖可能较旧的 v6）、删除 v7 键；若 `companionLevel>1`，按撤回专用 `ROLLBACK_FEED_COSTS` 退回前 `level-1` 项灵髓；`parseSave` 仅为该撤回迁移接受 raw.version 7，状态不再含 `companionLevel`。
+- **2026-12-21 新增存档字段（未升版本，仍 v6）**：`titleId: string`（`'auto'` 或某个 `TitleId`）、`regions: Record<RegionId, RegionProgress>`（`{ cleared, tiers: number[], state }`）、`pendingGearStageId: string | null`。三者都由 `parseSave` 的 `normalizeTitleId` / `normalizeRegions` 补齐，缺省即初始值，旧档直接可读。**这是「新增纯增量字段可不升版本」的先例**；若将来要改写旧值，仍必须升版本并保留迁移。
+- **货币注册表（`src/rules.ts`）**：`CurrencyId = 'essence' | 'incense'`、`CURRENCIES`（香火 `available: false`，余额恒 0）、`currencyDef` / `isCurrencyAvailable` / `currencyBalance` / `formatCurrencyAmount`。奖励与消耗一律用 `currency` 字段声明，不要写死灵髓；鬼市将来迁到香火只改注册表与对应条目。
+- **称号（`src/rules.ts`）**：`TitleId`（xundao / zhensui / jianmu / luyi / kunlun / liehuang / guishi）、`AUTO_TITLE_ID = 'auto'`、`TITLES`（含 `condition` 与 `rank`）、`titleDefById` / `isTitleUnlocked` / `unlockedTitles` / `resolveTitle(state)`（选了且已解锁则用所选，否则取已解锁里 rank 最高）。猎荒者 = `regions.dahuang.state >= riftSealed`；录异人 / 昆仑录客 / 鬼市熟客对应的地域本轮未接入，暂不可得。
+- **地域（`src/rules.ts` + `src/regions.ts`）**：规则层放 `REGION_IDS = ['jiuzhou','yushan','dahuang','haoli']`、`TIER_IDS = ['丙','乙','甲']`、`RegionProgress`、`createRegionProgress`、`REGION_STATE`、`isTierGranted` / `grantTier`（**每关每档只发一次**，位掩码）、`DropOptions`（`minQuality` / `slotId` / `rune`）与 `rollQuality(rand, rootLevel, minQuality)` 下限保底；内容层 `src/regions.ts` 放 `REGIONS`、`DAHUANG_STAGES`（5 关）、`stageOptionsOf` / `newlyAchievedTiers` / `deriveRegionState` / `regionAffixFor` / `pendingGearRewardOf` 等纯函数。`simulateTrial(player, enemy, rand, boss?, skillId?, intent?, stage?)` 的第 7 个参数 `stage?: TrialStageOptions`（`roundCap` + `modifiers`）**默认不传**，塔与无尽行为逐位不变；`StageModifier` = `shield { ratio, renewEvery? }` / `regen { every, ratio }` / `rift { at, ratio }` / `affix { id }`，事件类型新增 `shield` / `regen` / `rift`，`TrialResult` 新增 `enemyShield / turns / turnCap / stats`。**改 `simulateTrial` 时必须跑 `scripts/region-audit.mjs`**，它内置塔 1–10 与无尽 11/12/13/16/21 层的逐事件回归比对（300 组，不一致直接抛错）。
 - `controller.setRandom(fn)` 可注入随机源；自动验收用它固定种子，模拟/测试也可复用。
 - `controller.debugGrantEssence(amount)` 是测试用灵髓注入接口（供 smoke 使用，未暴露成 HUD 按钮）。
 
@@ -194,6 +205,9 @@ pnpm-workspace.yaml  pnpm 11 设置：hoisted linker、允许 esbuild 构建脚�
 - 掉落对比 DOM：`#drop-choice.drop-choice[hidden]` → `.drop-choice-sheet`：`#drop-choice-quality/name/delta/glyph/sub/stats/rune/current` + `#drop-choice-dismantle`（`#drop-choice-essence`）与 `#drop-choice-equip`（`#drop-choice-equip-label`）。HUD `onDropChoice(payload)` 填品质/名称/器位/道行增减、四维 `.choice-primary-grid` 四行对比箭头（新/↑N/↓N/—）、`.choice-battle-chips`、器纹说明、当前器位文案、分解可得灵髓，并禁用已护纹器位的替换按钮；`onDropResolved` 关闭面板、刷新状态、写最近所得、换装时器格轻闪。面板 `z-index:46`，覆盖底部器格与底部导航上方；`Esc/F1` 在面板开着时不生效；重置进度由 `onStateSync('reset')` 关面板。CSS 在 `style.css` 末尾「砍出遗物：替换 / 分解 对比面板」。
 - 随机掉率与桃露 DOM：`.main-top .resource-row` 现有四枚资源，第一枚是可点的 `button#charges-btn.res-pill--charges`（桃印 + `#chop-charges` + `/30` + `＋`），空态 `.is-empty`；大斧下 `.chop-hint` 显示 `余 N 次` / `桃露不足`，`#chop-btn.is-empty` 灰化并停呼吸环。`.ring-row#ring-row` 新增 `#ring-chance`（显示下一刀至少 +1 年轮后的保底掉率，0 年轮时 14%、满 4 为 36%），其 title 写完整公式与“并非必掉”。`#hud-toast` 是绝对定位的 2.4 秒提示条（reward/warn 两种颜色）。`#charge-panel[hidden]`（`z-index:44`）→ `.charge-card`：`#charge-close`、`#charge-panel-count`、`#charge-panel-timer`、`#charge-regen-fill`、`#daily-dew-btn`、`#buy-charge-btn`、`#charge-tower-count`；`#charges-btn` 点击打开，Esc/×/点暗色背景关闭；打开会收起器匣与属性面板。`applyState` 负责刷新桃露胶囊、大斧余次、空态、`#ring-chance` 且面板开着时就地刷新；`charge-tick` 只刷新倒计时与进度条；`onChopBlocked` 做提示与 bump 动画。CSS 在文件末尾「桃露（砍树次数）、随机机缘掉率与提示」块。
 - 调试面板：FPS、反馈延迟；可强制掉落仙/神/圣/道用于视觉测试。
+- **称号自选（2026-12-21）**：顶栏 `#honor-title` 由 `<span>` 改为 `button.honor-title`（`.main-top` 整体 `pointer-events:none`，**必须**给 `.main-top .hud-realm .honor-title` 单独 `pointer-events: auto`，否则点不动；`::after { inset: -9px -8px }` 扩大热区）。点开 `#title-panel`：1 个「自动」+ 7 个称号，未获得为 disabled；发 `ui:set-title`。顶栏显示用 `resolveTitle(state)`。
+- **地域（2026-12-21）**：底部 `#region-btn`（含 `#region-badge`，有待领猎获时亮 `1`）打开 `#region-panel`：四图页签（大荒已接入，其余 `stages: []` 显示「未接入」）、待领猎获条（`.region-claim-btn`「自选器位」）、区域概览与解锁条件、关卡卡（`buildRegionStageCard`）。战斗面板新增 `#trial-enemy-portrait`（有立绘时 `.has-portrait` + `<img>`）与 `#trial-enemy-shield`。控制器 `trialMode: 'tower' | 'endless' | 'region'` + `regionStageId`；地域关卡包成 `TrialFloorDef` 复用祟试面板；`onTrialClosed` 重置 `regionStageId`；关闭战斗面板后若 `pendingGearStageId` 非空会自动弹 `#slot-picker`。
+- **Boss 立绘**：`src/assets/bosses/char_{wuming,xiwangmu_true,xiwangmu_world}.webp`，`import ... ?inline/asset`；母图与 `process_boss_art.py` 在 `art_src/boss-v1/`（不发布）。西王母两相已产出但**未接入关卡**，接入玉山时再用。
 
 **M0+ 不包含**：完整战斗与推关（章节、Boss、多阶段、灵兽/技能）、名号/问名、灵契、白泽图、活动、离线收益、装备分解、器纹词条组合、桌面打包。祟试是已实现的最小自动战斗闭环，不要把它说成 M2 完成。器纹洗炼、定向重铸、护纹与共鸣已经实现。灵兽/灵宠/灵契按用户要求暂不开发。
 
@@ -214,7 +228,7 @@ pnpm-workspace.yaml  pnpm 11 设置：hoisted linker、允许 esbuild 构建脚�
   - 升三阶后 `#root-skill` 显示「1/3 · 回环」，固定随机 0.3 叩到下一次掉落，`ringProgress >= 1`；
   - 升六阶后显示「2/3 · 凝髓」且为 `tree-stage-6`；固定随机 0.3 掉落，灵髓增加 ≥2；
   - 升九阶后显示「3/3 · 天成」、`tree-stage-9`、按钮为「已圆满」；年轮清零后以掷骰序列 `[0.01, 0.99]` 叩一次：首掷必暴击 +3 年轮，次掷不触发连击，年轮变 3；再刷新仍为九阶 / 九阶树 / 天成；
-  - 截图：`m0-05-root-six.png`、`m0-06-root-nine.png`、`m0-08-gear-detail.png`、`m0-09-character-panel.png`、`m0-10-trial.png`、`m0-11-drop-choice.png`、`m0-12-charge-panel.png`、`m0-13-daily-panel.png`、`m0-14-breakthrough.png`、`m0-15-trial-boons.png`、`m0-16-stash.png`、`m0-17-boss.png`、`m0-18-victory.png`、`m0-19-guide.png`、`m0-20-update.png`、`m0-21-mobile.png`、`m0-22-mobile-daily.png`、`m0-23-journey.png`、`m0-24-mobile-journey.png`、`m0-25-journey-all-claimed.png`、`m0-26-journey-title.png`、`m0-27-endless.png`、`m0-28-endless-victory.png`、`m0-29-endless-bulwark.png`、`m0-30-endless-record.png`、`m0-31-endless-defeat.png`、`m0-32-evolution-panel.png`、`m0-33-hero-verdant-stage1.png`、`m0-34-hero-verdant.png`、`m0-35-hero-crimson.png`、`m0-36-hero-lunar.png`、`m0-37-mobile-evolution.png`（旧横屏 `m0-07-root-stages.jpg` 已删除）。
+  - 截图：`m0-05-root-six.png`、`m0-06-root-nine.png`、`m0-08-gear-detail.png`、`m0-09-character-panel.png`、`m0-10-trial.png`、`m0-11-drop-choice.png`、`m0-12-charge-panel.png`、`m0-13-daily-panel.png`、`m0-14-breakthrough.png`、`m0-15-trial-boons.png`、`m0-16-stash.png`、`m0-17-boss.png`、`m0-18-victory.png`、`m0-19-guide.png`、`m0-20-update.png`、`m0-21-mobile.png`、`m0-22-mobile-daily.png`、`m0-23-journey.png`、`m0-24-mobile-journey.png`、`m0-25-journey-all-claimed.png`、`m0-26-journey-title.png`、`m0-27-endless.png`、`m0-28-endless-victory.png`、`m0-29-endless-bulwark.png`、`m0-30-endless-record.png`、`m0-31-endless-defeat.png`、`m0-32-evolution-panel.png`、`m0-33-hero-verdant-stage1.png`、`m0-34-hero-verdant.png`、`m0-35-hero-crimson.png`、`m0-36-hero-lunar.png`、`m0-37-mobile-evolution.png`、`m0-52-title-panel.png`、`m0-53-region-panel.png`、`m0-54-region-prep.png`、`m0-55-region-battle.png`、`m0-56-region-result.png`、`m0-57-region-king.png`、`m0-58-slot-picker.png`（旧横屏 `m0-07-root-stages.jpg` 已删除）。
   - 主浏览器视口现为 **900×1600**；`#auto-btn / #sound-btn / #debug-btn` 仍按 id 点击（`#debug-btn` 在 `.bottom-meta`）；`#trial-btn` 在底部导航；`#drops-stat` 与 `#crit-stat` 随状态更新（暴击含基础 18% + 天成 + 灵心器纹 + 装备暴击，封顶 100%；不是固定 24%）。
   - 每件装备的 `rune` 属 `RUNE_IDS`，`stats` 含四维（均 >0）与恰好两项 >0 的战斗属性；顶部 `#stat-attack/hp/defense/agility` 四维摘要与详细属性面板的 `#sheet-*` 同值，`#stat-combo/stun/dodge/lifesteal/counter` 与 `#crit-stat` 文本等于按规则汇总的值；
   - 点击 `#attr-btn`：`#character-panel` 可见，`#sheet-power` 等于当前道行，左右两栏属性与状态一致；截图 `m0-09-character-panel.png`；`Esc` 关闭；再点 `#attr-cards` 也能打开，点 `#character-close` 关闭；页面中不再有 `.quick-tile.is-locked`。
@@ -241,6 +255,7 @@ pnpm-workspace.yaml  pnpm 11 设置：hoisted linker、允许 esbuild 构建脚�
   - 器纹流派 / 祟途三签 / 连砍验收（在境界之后、迁移 contexts 之前）：强制 3 件各器纹真实触发：灵心暴击 `[0.01,0.99,0.99]` → 年轮3；回响临时 combo=0.75 + `[0.99,0.01,0.99]` → 年轮3；凝髓真掉凡品 → `schoolEssenceGain=1`；通明 `controller.chop("auto")` 首掷0 → `chargeRefunded=true`、桃露10→10；广播 `drop-choice` 预览 2件灵心+第3件 → `#drop-choice-school` 含「点亮『灵心·破势』」（真实掉宝面板必须选择，预览用手动隐藏清理，不能按 Esc）。原祟试段已改：第一层结果点 `#trial-next` → `#trial-boon-overlay` 三张吉签截图 `m0-15-trial-boons.png` → 选 edge → 第二层，`#trial-player-atk` 985→1103、`#trial-boons` 含破锋签；第二层后选 guard → 第三层 `#trial-boons` 含镇岳签，日志长度放宽到 1–3 行后原断言通过。连砍：桃露10、random0.99、ring0 → 点 `#charges-btn` 打开桃露面板 → `#multi-chop-btn` 文案「连砍 5 次」→ 点击等1.05s → `chops+5`、桃露5、面板自动关。summary 新增 `trialBoonTest {firstAttack:985, boostedAttack:1103}`、`schoolTest {critRing:3, comboRing:3, essenceBonus:1, autoRefund:true}`、`multiChopTest {chops:5, charges:5}`；screenshots 新增 `m0-15-trial-boons.png`（`m0-11-drop-choice.png` 已含 #drop-choice-school 行，`m0-12-charge-panel.png` 已含便捷连砍区）。
   - 截图输出到 `docs/screenshots/`。
 - 每次改动后至少跑 `pnpm check` 与 `pnpm build`（若 build 脚本和当前任务一致）。
+- **改了 `simulateTrial` / 战斗数值 / 地域数据后必须跑**：`node --experimental-strip-types scripts/region-audit.mjs`（只读；输出 5 关 × 4 档胜率表到 `.tmp/region-audit.md`，并内置塔 / 无尽 300 组逐事件回归比对，不一致直接抛错）。`tsconfig.json` 的 `allowImportingTsExtensions` 就是为它开的：`src/regions.ts` 用 `./rules.ts` 显式扩展名导入，Node 才能直接 strip types 加载。
 - 视觉改动必须截图检查；不要只看代码就说“完成了”。
 
 ## 8. 写代码的约定
@@ -275,6 +290,8 @@ pnpm-workspace.yaml  pnpm 11 设置：hoisted linker、允许 esbuild 构建脚�
 
 - **应用内自动检查更新（2026-12-21，App 优先、不重打 APK）**：`src/update.ts` 重写——清单请求带 `?t=` 时间戳 + `no-store`；自动检查挂 `visibilitychange` / `pageshow` / `focus` / `resume` + 5 分钟轮询（30 秒节流，失败 45 秒后最多重试 3 次）；`shellVersion()` / `isAppShell()` 识别 `JianmuLuApp/<版本>` UA 或 `window.JianmuApp`；手机或 App 内用 `#update-dialog` 底部提示层（`index.html` 新增，`style.css` 新增 `.update-dialog*`），桌面仍用 `#update-pill`；`MODAL_IDS` 导出并被 `main.ts` 的空格守卫复用，面板打开时推迟弹层（每 4 秒重试、最多 12 次）；「稍后」把 build 记进 `localStorage['jianmu-update-dismissed-build']`；带 `?v=` 重载且等于当前构建时用 `history.replaceState` 清掉参数。`currentUpdateInfo()` 增加 `shell` / `appShell`。`android/` 未改动。
 - **手机端可读性与点击区下限（2026-12-21，mobile-first）**：`src/style.css` 末尾新增三段 `@media (max-width: 700px)` 规则——把 28 处小于 10.5px 的可见文本抬到 11px；`.journey-claim` / `.preset-action` / `.detail-lock-btn` 加高到 30–34px；`.res-pill--charges` / `.breakthrough-btn` / `.stash-open-btn` / `.guide-link` 用 `::after` 不可见热区外扩 4–6px（已量过与相邻控件间距）；`.equip-head` 24→28px、`.equip-layout` 同步 `calc(100% - 31px)`、`.bottom-meta` 24→28px。只动样式，不动任何玩法与爬塔逻辑。smoke 新增「手机主界面不应有小于 10.5px 的可见文本」断言（`mobileTest.tinyText`）。
+
+- **称号自选 + 地域「大荒」+ 香火预留 + Boss 立绘（2026-12-21）**：`src/regions.ts` 新建（内容层）；`src/rules.ts` 增货币注册表、称号、地域进度、定向掉落与 `simulateTrial` 第 7 个可选参数 `stage`（护盾 / 回复 / 裂隙 + 词缀）；`src/controller.ts` 增 `trialMode` / `regionStageId` / `onStartRegionStage` / `startRegionTrialNow` / `grantRegionGear` / `onPickRegionSlot` / `onSetTitle`；`src/bus.ts` 增 `ui:start-region-stage` / `ui:set-title` / `ui:pick-region-slot`；`index.html` 增 `#title-panel` / `#region-panel` / `#slot-picker` / `#region-btn` / `#trial-enemy-portrait` / `#trial-enemy-shield`，`#honor-title` 改 button；`src/style.css` 末尾追加三面板与立绘样式 + 手机适配；`src/assets/bosses/` 三张立绘；`scripts/region-audit.mjs` 新建；`scripts/smoke.mjs` 增 `regionContext`（8 步）与 `regionTest` 摘要、截图 `m0-52`–`m0-58`。存档仍 v6。九州 / 玉山 / 蒿里 `stages: []`，对应三个地域称号暂不可得；西王母两相立绘未接入关卡；地域战斗不发修为、不计日课；香火 `available:false` 余额恒 0。
 
 阶段完成时再更新本文件与 README 的“当前实现”。
 

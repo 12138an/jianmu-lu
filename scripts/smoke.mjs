@@ -3241,6 +3241,345 @@ try {
     lazyTextures: bootLazy.evoLoaded.length,
   };
 
+  // —— 称号自选 + 大荒地域（2026-12-21 新增）——
+  const regionContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const regionPage = await regionContext.newPage();
+  const regionErrors = [];
+  regionPage.on('pageerror', (error) => regionErrors.push(`pageerror: ${error.message}`));
+  await regionPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(regionPage);
+  await regionPage.evaluate(() => {
+    const api = window.__JIANMU;
+    api.controller.setAutoStartTrial(false);
+    window.__regionLogs = [];
+    api.bus.on('trial-started', (payload) => {
+      window.__regionLogs.push({
+        mode: payload.mode,
+        stageId: payload.region?.stage.id ?? null,
+        victory: payload.result.victory,
+        turns: payload.result.turns,
+        turnCap: payload.result.turnCap,
+        enemyShieldSeen: payload.result.events.some((event) => event.enemyShield > 0),
+        riftEvents: payload.result.events.filter((event) => event.kind === 'rift').length,
+        achieved: (payload.region?.achieved ?? []).map((tier) => tier.id),
+        granted: (payload.region?.granted ?? []).map((tier) => tier.id),
+        rewardTexts: payload.region?.rewardTexts ?? [],
+        pendingSlotChoice: payload.region?.pendingSlotChoice ?? false,
+        newTitles: payload.region?.newTitles ?? [],
+        stateAfter: payload.region?.stateAfter ?? null,
+      });
+    });
+  });
+
+  // 1) 称号面板：1 个自动 + 7 个称号；未获得的不可选；顶栏默认自动显示「寻道」
+  await regionPage.locator('#honor-title').click();
+  await regionPage.waitForSelector('#title-panel:not([hidden])', { timeout: 2000 });
+  await regionPage.waitForTimeout(220);
+  const titlePanelInitial = await regionPage.evaluate(() => ({
+    honor: document.getElementById('honor-title')?.textContent ?? '',
+    options: [...document.querySelectorAll('#title-list .title-option')].map((el) => ({
+      id: el.getAttribute('data-title'),
+      disabled: el.disabled,
+      selected: el.classList.contains('is-selected'),
+      note: el.querySelector('.title-option-note')?.textContent ?? '',
+    })),
+  }));
+  const lockedTitleIds = ['zhensui', 'jianmu', 'luyi', 'kunlun', 'liehuang', 'guishi'];
+  check(titlePanelInitial.options.length === 8, '称号面板应有 1 个「自动」+ 7 个称号');
+  check(
+    titlePanelInitial.honor === '寻道'
+      && titlePanelInitial.options[0]?.id === 'auto'
+      && titlePanelInitial.options[0]?.selected
+      && lockedTitleIds.every((id) => titlePanelInitial.options.find((option) => option.id === id)?.disabled === true),
+    '新档应自动显示「寻道」，且未获得的六个称号不可选',
+  );
+  await regionPage.screenshot({ path: join(shots, 'm0-52-title-panel.png') });
+  await regionPage.evaluate(() => window.__JIANMU.bus.emit('ui:set-title', 'liehuang'));
+  await regionPage.waitForTimeout(120);
+  check(
+    (await regionPage.evaluate(() => window.__JIANMU.controller.state.titleId)) === 'auto',
+    '直接请求未获得的称号应被拒绝，存档仍为自动',
+  );
+
+  // 2) 解锁「镇祟真人」后自动显示它；手动改选「寻道」；再回到自动
+  await regionPage.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.state.towerCleared = 10;
+    controller.saveNow();
+    controller.emitState('charges');
+  });
+  await regionPage.waitForTimeout(120);
+  const honorAfterTower = await regionPage.evaluate(() => document.getElementById('honor-title')?.textContent ?? '');
+  check(honorAfterTower === '镇祟真人', '塔十层皆净后自动模式应显示「镇祟真人」');
+  await regionPage.locator('#title-list .title-option[data-title="xundao"]').click();
+  await regionPage.waitForTimeout(120);
+  const honorManual = await regionPage.evaluate(() => ({
+    text: document.getElementById('honor-title')?.textContent ?? '',
+    titleId: window.__JIANMU.controller.state.titleId,
+  }));
+  check(honorManual.text === '寻道' && honorManual.titleId === 'xundao', '手动选择「寻道」后顶栏应立即改显示「寻道」并写入存档');
+  await regionPage.locator('#title-list .title-option[data-title="auto"]').click();
+  await regionPage.waitForTimeout(120);
+  check(
+    (await regionPage.evaluate(() => document.getElementById('honor-title')?.textContent ?? '')) === '镇祟真人',
+    '选回「自动」后应重新显示已获得的最高称号',
+  );
+  await regionPage.locator('#title-close').click();
+  await regionPage.waitForTimeout(140);
+
+  // 3) 地域面板：大荒已解锁（塔 8 层门槛已过），第 1 关可入阵、其余未解锁
+  await regionPage.locator('#region-btn').click();
+  await regionPage.waitForSelector('#region-panel:not([hidden])', { timeout: 2000 });
+  await regionPage.waitForTimeout(220);
+  const regionPanelInitial = await regionPage.evaluate(() => ({
+    tabs: [...document.querySelectorAll('#region-tabs .region-tab')].map((el) => ({
+      id: el.getAttribute('data-region'),
+      tag: el.querySelector('span')?.textContent ?? '',
+      active: el.classList.contains('is-active'),
+    })),
+    title: document.querySelector('.region-summary-title')?.textContent ?? '',
+    gates: [...document.querySelectorAll('.region-gate')].map((el) => el.textContent ?? ''),
+    stages: [...document.querySelectorAll('#region-stages .region-stage')].map((el) => ({
+      name: el.querySelector('.region-stage-info b')?.textContent ?? '',
+      button: el.querySelector('.region-fight-btn')?.textContent ?? '',
+      disabled: el.querySelector('.region-fight-btn')?.disabled ?? true,
+      tiers: el.querySelectorAll('.region-tier').length,
+    })),
+  }));
+  check(regionPanelInitial.tabs.length === 4 && regionPanelInitial.tabs[0]?.id === 'dahuang' && regionPanelInitial.tabs[0]?.active, '地域面板应有四个地域页签，默认停在大荒');
+  check(regionPanelInitial.title.includes('大荒') && regionPanelInitial.stages.length === 5, '大荒应显示 5 关（壹/贰/叁/肆/猎王）');
+  check(
+    regionPanelInitial.stages[0]?.disabled === false && regionPanelInitial.stages.slice(1).every((stage) => stage.disabled === true),
+    '只有第 1 关可入阵，其余关卡需先通过上一关',
+  );
+  check(regionPanelInitial.stages.every((stage) => stage.tiers === 3), '每关应列出丙 / 乙 / 甲三档');
+  await regionPage.screenshot({ path: join(shots, 'm0-53-region-panel.png') });
+
+  // 4) 注入一套极强的测试器装（仅测试，不代表数值平衡），保证稳定取胜
+  await regionPage.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    controller.state.realmLevel = 8;
+    controller.state.rootLevel = 9;
+    controller.state.tempers = new Array(12).fill(10);
+    controller.state.equipped = Array.from({ length: 12 }, (_, index) => ({
+      id: `region-test-${index}`,
+      slotId: index,
+      qualityIndex: 8,
+      name: `试炼·器${index}`,
+      power: 4000,
+      rune: 'crit',
+      stats: { attack: 500000, hp: 5000000, defense: 100000, agility: 5000, combo: 0.3, crit: 0.5, stun: 0, dodge: 0.2, lifesteal: 0.3, counter: 0.2 },
+      locked: false,
+    }));
+    controller.state.essence = 0;
+    controller.state.chopCharges = 5;
+    controller.state.stash = [];
+    controller.saveNow();
+    controller.emitState('charges');
+  });
+
+  // 5) 大荒·壹：战前页显示限时与三档条件 → 入阵 → 跳过演出 → 结算发奖
+  await regionPage.locator('#region-stages .region-fight-btn[data-stage="dahuang-1"]').click();
+  await regionPage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await regionPage.waitForTimeout(220);
+  const regionPrep = await regionPage.evaluate(() => ({
+    panel: !document.getElementById('trial-panel').hidden,
+    kicker: document.getElementById('trial-prep-kicker')?.textContent ?? '',
+    sub: document.getElementById('trial-prep-sub')?.textContent ?? '',
+    floorLabel: document.getElementById('trial-floor-label')?.textContent ?? '',
+    rewardLabel: document.getElementById('trial-reward-label')?.textContent ?? '',
+    regionHidden: document.getElementById('region-panel').hidden,
+  }));
+  check(
+    regionPrep.panel && regionPrep.regionHidden && regionPrep.kicker.includes('大荒')
+      && regionPrep.floorLabel.includes('大荒·壹') && regionPrep.rewardLabel === '猎获度'
+      && regionPrep.sub.includes('40 回合') && regionPrep.sub.includes('甲：'),
+    '地域战前页应显示关卡名、猎获度、40 回合上限与三档条件',
+  );
+  await regionPage.screenshot({ path: join(shots, 'm0-54-region-prep.png') });
+  await regionPage.locator('#trial-prep-start').click();
+  await regionPage.waitForFunction(() => window.__regionLogs.length === 1, undefined, { timeout: 3000 });
+  await regionPage.waitForTimeout(400);
+  await regionPage.screenshot({ path: join(shots, 'm0-55-region-battle.png') });
+  await regionPage.locator('#trial-skip').click();
+  await regionPage.waitForSelector('#trial-result:not([hidden])', { timeout: 2500 });
+  const regionFirst = await regionPage.evaluate(() => ({
+    log: window.__regionLogs[0],
+    resultTitle: document.getElementById('trial-result-title')?.textContent ?? '',
+    resultReward: document.getElementById('trial-result-reward')?.textContent ?? '',
+    tip: document.getElementById('trial-tip')?.textContent ?? '',
+    state: {
+      essence: window.__JIANMU.controller.state.essence,
+      chopCharges: window.__JIANMU.controller.state.chopCharges,
+      cleared: window.__JIANMU.controller.state.regions.dahuang.cleared,
+      tiers: window.__JIANMU.controller.state.regions.dahuang.tiers,
+      regionState: window.__JIANMU.controller.state.regions.dahuang.state,
+      stash: window.__JIANMU.controller.state.stash.length,
+    },
+  }));
+  check(regionFirst.log.mode === 'region' && regionFirst.log.stageId === 'dahuang-1' && regionFirst.log.turnCap === 40, '大荒·壹应以地域模式开打，回合上限 40（塔与无尽仍为 60）');
+  check(regionFirst.log.victory && regionFirst.log.granted.length === 3, '首猎大荒·壹应一次达成丙 / 乙 / 甲三档并全部发奖');
+  check(
+    regionFirst.state.cleared === 1 && regionFirst.state.tiers[0] === 7 && regionFirst.state.regionState === 1,
+    '首猎后大荒进度应为已通 1 关、壹关三档掩码 7、区域状态「入荒」',
+  );
+  check(
+    regionFirst.state.essence === 1600 && regionFirst.state.chopCharges === 7 && regionFirst.state.stash === 1,
+    '丙档灵髓 1600、乙档桃露 2、甲档天品以上遗物入藏器匣',
+  );
+  check(regionFirst.resultTitle.includes('猎获') && regionFirst.resultReward.includes('灵髓 1600'), '结算应显示猎获档位与本次奖励');
+  await regionPage.screenshot({ path: join(shots, 'm0-56-region-result.png') });
+  await regionPage.locator('#trial-done').click();
+  await regionPage.waitForTimeout(200);
+
+  // 6) 每档只发一次：复猎同一关不再发任何奖励
+  await regionPage.locator('#region-btn').click();
+  await regionPage.waitForSelector('#region-panel:not([hidden])', { timeout: 2000 });
+  await regionPage.waitForTimeout(200);
+  const regionPanelPassed = await regionPage.evaluate(() => ({
+    button: document.querySelector('#region-stages .region-fight-btn[data-stage="dahuang-1"]')?.textContent ?? '',
+    granted: [...document.querySelectorAll('#region-stages .region-stage:first-child .region-tier')].map((el) => el.classList.contains('is-granted')),
+  }));
+  check(regionPanelPassed.button === '再猎一次' && regionPanelPassed.granted.every(Boolean), '已通过的关卡应显示「再猎一次」，三档标记为已猎获');
+  await regionPage.locator('#region-stages .region-fight-btn[data-stage="dahuang-1"]').click();
+  await regionPage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await regionPage.locator('#trial-prep-start').click();
+  await regionPage.waitForFunction(() => window.__regionLogs.length === 2, undefined, { timeout: 3000 });
+  await regionPage.locator('#trial-skip').click();
+  await regionPage.waitForSelector('#trial-result:not([hidden])', { timeout: 2500 });
+  const regionReplay = await regionPage.evaluate(() => ({
+    log: window.__regionLogs[1],
+    resultReward: document.getElementById('trial-result-reward')?.textContent ?? '',
+    essence: window.__JIANMU.controller.state.essence,
+    chopCharges: window.__JIANMU.controller.state.chopCharges,
+    stash: window.__JIANMU.controller.state.stash.length,
+    tiers: window.__JIANMU.controller.state.regions.dahuang.tiers,
+  }));
+  check(
+    regionReplay.log.victory && regionReplay.log.granted.length === 0
+      && regionReplay.essence === 1600 && regionReplay.chopCharges === 7 && regionReplay.stash === 1
+      && regionReplay.tiers[0] === 7 && regionReplay.resultReward.includes('已领过'),
+    '复猎同一关不应再发任何奖励（每档只发一次），灵髓 / 桃露 / 藏器匣都不变',
+  );
+  await regionPage.locator('#trial-done').click();
+  await regionPage.waitForTimeout(200);
+
+  // 7) 猎王：裂隙机关 + 整身立绘 + 甲档「器位自选」+ 称号「猎荒者」
+  await regionPage.evaluate(() => {
+    const controller = window.__JIANMU.controller;
+    const progress = controller.state.regions.dahuang;
+    progress.cleared = 4;
+    progress.tiers = [7, 7, 7, 7, 0];
+    controller.saveNow();
+    controller.emitState('charges');
+  });
+  await regionPage.locator('#region-btn').click();
+  await regionPage.waitForSelector('#region-panel:not([hidden])', { timeout: 2000 });
+  await regionPage.waitForTimeout(200);
+  await regionPage.locator('#region-stages .region-fight-btn[data-stage="dahuang-king"]').click();
+  await regionPage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await regionPage.waitForTimeout(200);
+  const kingPrep = await regionPage.evaluate(() => ({
+    sub: document.getElementById('trial-prep-sub')?.textContent ?? '',
+  }));
+  check(kingPrep.sub.includes('裂隙') && kingPrep.sub.includes('双方'), '猎王战前应说明裂隙机关（半血后每回合双方各掉血）');
+  await regionPage.locator('#trial-prep-start').click();
+  await regionPage.waitForFunction(() => window.__regionLogs.length === 3, undefined, { timeout: 3000 });
+  await regionPage.waitForTimeout(450);
+  const kingBattle = await regionPage.evaluate(() => ({
+    portraitHidden: document.getElementById('trial-enemy-portrait').hidden,
+    portraitSrc: document.getElementById('trial-enemy-portrait').getAttribute('src') ?? '',
+    hasPortrait: document.getElementById('trial-enemy-side').classList.contains('has-portrait'),
+    name: document.getElementById('trial-enemy-name')?.textContent ?? '',
+  }));
+  check(
+    kingBattle.hasPortrait && !kingBattle.portraitHidden && kingBattle.portraitSrc.includes('char_wuming') && kingBattle.name === '无名巨兽',
+    '猎王应显示整身立绘位图（char_wuming），而不是字形徽',
+  );
+  await regionPage.screenshot({ path: join(shots, 'm0-57-region-king.png') });
+  await regionPage.locator('#trial-skip').click();
+  await regionPage.waitForSelector('#trial-result:not([hidden])', { timeout: 2500 });
+  const kingResult = await regionPage.evaluate(() => ({
+    log: window.__regionLogs[2],
+    pending: window.__JIANMU.controller.state.pendingGearStageId,
+    regionState: window.__JIANMU.controller.state.regions.dahuang.state,
+    badgeHidden: document.getElementById('region-badge').hidden,
+  }));
+  check(
+    kingResult.log.victory && kingResult.log.granted.length === 3 && kingResult.log.pendingSlotChoice
+      && kingResult.pending === 'dahuang-king' && kingResult.regionState === 4 && kingResult.log.newTitles.includes('liehuang'),
+    '猎王甲档应留下「器位自选」的待领猎获、把区域状态推到「裂隙暂合」并解锁称号「猎荒者」',
+  );
+  check(!kingResult.badgeHidden, '有待领猎获时地域入口应亮角标');
+  await regionPage.locator('#trial-done').click();
+  await regionPage.waitForSelector('#slot-picker:not([hidden])', { timeout: 2000 });
+  await regionPage.waitForTimeout(220);
+  await regionPage.screenshot({ path: join(shots, 'm0-58-slot-picker.png') });
+  await regionPage.locator('#slot-picker-options .slot-picker-option[data-slot="0"]').click();
+  await regionPage.waitForTimeout(220);
+  const kingLoot = await regionPage.evaluate(() => ({
+    pending: window.__JIANMU.controller.state.pendingGearStageId,
+    stash: window.__JIANMU.controller.state.stash.map((item) => ({ slotId: item.slotId, quality: item.qualityIndex })),
+    pickerHidden: document.getElementById('slot-picker').hidden,
+    badgeHidden: document.getElementById('region-badge').hidden,
+  }));
+  const kingItem = kingLoot.stash[kingLoot.stash.length - 1];
+  check(
+    kingLoot.pending === null && kingLoot.pickerHidden && kingLoot.badgeHidden
+      && kingItem?.slotId === 0 && kingItem.quality >= 7,
+    '选定器位后应立即把圣品以上的遗物放进藏器匣，并清掉待领标记',
+  );
+
+  // 8) 称号「猎荒者」可自选并持久化
+  await regionPage.locator('#honor-title').click();
+  await regionPage.waitForSelector('#title-panel:not([hidden])', { timeout: 2000 });
+  await regionPage.waitForTimeout(200);
+  const liehuangOption = await regionPage.evaluate(() => {
+    const el = document.querySelector('#title-list .title-option[data-title="liehuang"]');
+    return { disabled: el?.disabled ?? true, note: el?.querySelector('.title-option-note')?.textContent ?? '' };
+  });
+  check(
+    liehuangOption.disabled === false && (liehuangOption.note === '已获得' || liehuangOption.note === '当前显示'),
+    '猎王甲档后「猎荒者」应变为可选（自动模式下它已是当前显示）',
+  );
+  await regionPage.locator('#title-list .title-option[data-title="liehuang"]').click();
+  await regionPage.waitForTimeout(140);
+  const honorLiehuang = await regionPage.evaluate(() => document.getElementById('honor-title')?.textContent ?? '');
+  check(honorLiehuang === '猎荒者', '选中后顶栏应显示「猎荒者」');
+  await regionPage.locator('#title-close').click();
+  await regionPage.reload({ waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(regionPage);
+  const regionPersisted = await regionPage.evaluate(() => ({
+    titleId: window.__JIANMU.controller.state.titleId,
+    honor: document.getElementById('honor-title')?.textContent ?? '',
+    regionState: window.__JIANMU.controller.state.regions.dahuang.state,
+    cleared: window.__JIANMU.controller.state.regions.dahuang.cleared,
+  }));
+  check(
+    regionPersisted.titleId === 'liehuang' && regionPersisted.honor === '猎荒者'
+      && regionPersisted.regionState === 4 && regionPersisted.cleared === 5,
+    `刷新后自选称号与地域进度都应保留（实际 ${JSON.stringify(regionPersisted)}）`,
+  );
+  check(regionErrors.length === 0, `地域 / 称号流程不应有页面错误：${regionErrors.join(' | ')}`);
+  await regionContext.close();
+  const regionTest = {
+    titles: titlePanelInitial.options.length,
+    lockedTitles: lockedTitleIds.length,
+    autoShowsHighest: honorAfterTower === '镇祟真人',
+    manualTitle: honorManual.text,
+    regionStages: regionPanelInitial.stages.length,
+    roundCap: regionFirst.log.turnCap,
+    firstHuntTiers: regionFirst.log.granted,
+    firstHuntEssence: regionFirst.state.essence,
+    replayGranted: regionReplay.log.granted.length,
+    kingPortrait: kingBattle.portraitSrc.includes('char_wuming'),
+    kingRiftEvents: kingResult.log.riftEvents,
+    kingPendingSlot: kingResult.pending === 'dahuang-king',
+    kingLootQuality: kingItem?.quality ?? -1,
+    regionStateAfterKing: kingResult.regionState,
+    titlePersisted: regionPersisted.titleId,
+  };
+
   check(errors.length === 0, `控制台出现报错：\n${errors.join('\n')}`);
 
   console.log(
@@ -3402,6 +3741,7 @@ try {
           drops: afterReload.state.drops,
           rootLevel: afterReload.state.rootLevel,
         },
+        regionTest,
         screenshots: [
           'm0-01-initial.png',
           'm0-02-after-chops.png',
@@ -3453,6 +3793,13 @@ try {
           'm0-49-trial-interrupt.png',
           'm0-50-trial-bulwark.png',
           'm0-51-update-app-dialog.png',
+          'm0-52-title-panel.png',
+          'm0-53-region-panel.png',
+          'm0-54-region-prep.png',
+          'm0-55-region-battle.png',
+          'm0-56-region-result.png',
+          'm0-57-region-king.png',
+          'm0-58-slot-picker.png',
         ],
       },
       null,
