@@ -5,6 +5,7 @@ import {
   CHARGE_EXCHANGE_AMOUNT,
   CHARGE_EXCHANGE_COST,
   CHOP_CHARGE_CAP,
+  CODEX_SECTIONS,
   CULTIVATION_PER_CHOP,
   DAILY_TASKS,
   DAILY_DEW_CHARGES,
@@ -28,6 +29,7 @@ import {
   applyEvolutionToTrialUnit,
   applyTrialBoons,
   clampRealmLevel,
+  codexSectionComplete,
   characterAttributes,
   cultivationRequired,
   equipmentEffects,
@@ -48,13 +50,16 @@ import {
   evolutionStartingBoons,
   isJourneyGoalClaimed,
   isJourneyGoalComplete,
+  isCodexSectionClaimed,
   loadState,
   localDateKey,
+  markEvolutionStagesSeen,
   nextChopChargeMs,
   playerTrialUnit,
   rollDifferentRune,
   ringSkillEffects,
   refreshChopCharges,
+  relicCodexIndex,
   rootUpgradeCost,
   runeRefineCost,
   runeReforgeCost,
@@ -273,8 +278,9 @@ export class GameController {
   constructor() {
     this.state = loadState();
     const dailyReset = ensureDailyReset(this.state, Date.now());
-    if (refreshChopCharges(this.state, Date.now())) saveState(this.state);
-    else if (dailyReset) saveState(this.state);
+    const chargesRefreshed = refreshChopCharges(this.state, Date.now());
+    const codexBackfill = this.backfillCodexFromOwned();
+    if (chargesRefreshed || dailyReset || codexBackfill) saveState(this.state);
     audio.setEnabled(this.state.soundOn);
 
     bus.on(EVENTS.chop, this.onChopInput);
@@ -299,6 +305,7 @@ export class GameController {
     bus.on(EVENTS.uiClaimDailyDew, this.onClaimDailyDew);
     bus.on(EVENTS.uiClaimDailyTask, this.onClaimDailyTask);
     bus.on(EVENTS.uiClaimJourneyGoal, this.onClaimJourneyGoal);
+    bus.on(EVENTS.uiClaimCodexSection, this.onClaimCodexSection);
     bus.on(EVENTS.uiChooseEvolution, this.onChooseEvolution);
     bus.on(EVENTS.uiBuyChopCharges, this.onBuyChopCharges);
     bus.on(EVENTS.uiReset, this.onReset);
@@ -309,6 +316,49 @@ export class GameController {
     window.setInterval(() => this.onChargeTick(), 1000);
     this.syncAutoTimer();
     this.emitState('init');
+  }
+
+  /** 读档补录：旧版本没有异闻录记录时，从当前道途/境界与已持有的遗物补上已见条目。 */
+  private backfillCodexFromOwned(): boolean {
+    let changed = false;
+    if (this.state.evolutionPath) {
+      const stage = evolutionStageForRealm(this.state.realmLevel);
+      const nextSeen = markEvolutionStagesSeen(this.state.evolutionSeenMask, this.state.evolutionPath, stage);
+      if (nextSeen !== this.state.evolutionSeenMask) {
+        this.state.evolutionSeenMask = nextSeen;
+        changed = true;
+      }
+    }
+    const record = (item: Item | null): void => {
+      if (!item) return;
+      const index = relicCodexIndex(item.slotId, item.rune);
+      if (index < 0) return;
+      const previous = this.state.relicCodex[index] ?? -1;
+      if (item.qualityIndex > previous) {
+        this.state.relicCodex[index] = item.qualityIndex;
+        changed = true;
+      }
+    };
+    this.state.equipped.forEach(record);
+    this.state.stash.forEach(record);
+    for (const preset of this.state.gearPresets) preset?.equipped.forEach(record);
+    return changed;
+  }
+
+  /** 记录一次掉落的器位 × 器纹组合及最高品质；不额外发资源，只写入图鉴。 */
+  private discoverRelicCodex(item: Item): void {
+    const index = relicCodexIndex(item.slotId, item.rune);
+    if (index < 0) return;
+    const previous = this.state.relicCodex[index] ?? -1;
+    if (item.qualityIndex > previous) this.state.relicCodex[index] = item.qualityIndex;
+  }
+
+  /** 当前境界/道途对应的法相阶段写入图鉴（只增不减）。 */
+  private markCurrentEvolutionSeen(): void {
+    if (!this.state.evolutionPath) return;
+    const stage = evolutionStageForRealm(this.state.realmLevel);
+    if (stage < 1) return;
+    this.state.evolutionSeenMask = markEvolutionStagesSeen(this.state.evolutionSeenMask, this.state.evolutionPath, stage);
   }
 
   public isRevealOpen(): boolean {
@@ -368,6 +418,7 @@ export class GameController {
     this.state.realmLevel = clampRealmLevel(realmLevel);
     const need = cultivationRequired(this.state.realmLevel);
     this.state.cultivation = need === null ? 0 : Math.min(need, Math.max(0, Math.trunc(cultivation)));
+    this.markCurrentEvolutionSeen();
     this.saveNow();
     this.emitState('charges');
   }
@@ -377,6 +428,7 @@ export class GameController {
     if (this.revealOpen || this.trialActive || this.pendingDrop) return;
     if (!Number.isInteger(qualityIndex) || qualityIndex < 0 || qualityIndex >= QUALITIES.length) return;
     const item = createDrop(this.random, qualityIndex);
+    this.discoverRelicCodex(item);
     const resolved = this.resolveDrop(item);
     this.syncAutoTimer();
     this.saveNow();
@@ -515,6 +567,29 @@ export class GameController {
     bus.emit(EVENTS.toast, { text: `行记「${goal.title}」完成 · ${rewardParts.join(' · ')}`, tone: 'reward' });
   };
 
+  /** 异闻录分卷集齐奖励：验证该卷全部点亮且未领，再发桃露与灵髓。 */
+  private onClaimCodexSection = (sectionId: unknown): void => {
+    if (this.revealOpen || this.trialActive || this.pendingDrop) return;
+    if (typeof sectionId !== 'string') return;
+    const sectionIndex = CODEX_SECTIONS.findIndex((section) => section.id === sectionId);
+    if (sectionIndex < 0) return;
+    const section = CODEX_SECTIONS[sectionIndex];
+    if (isCodexSectionClaimed(this.state, sectionIndex)) return;
+    if (!codexSectionComplete(this.state, section.id)) return;
+    this.refreshChopChargesForAction();
+
+    this.state.codexClaimedMask |= 1 << sectionIndex;
+    const gainedCharges = this.grantChopCharges(section.rewardCharges);
+    this.state.essence += section.rewardEssence;
+    this.syncAutoTimer();
+    this.saveNow();
+    this.emitState('charges');
+    const rewardParts: string[] = [];
+    if (gainedCharges > 0) rewardParts.push(`桃露 +${gainedCharges}`);
+    if (section.rewardEssence > 0) rewardParts.push(`灵髓 +${section.rewardEssence}`);
+    bus.emit(EVENTS.toast, { text: `异闻录「${section.title}」集齐 · ${rewardParts.join(' · ')}`, tone: 'reward' });
+  };
+
   /** 领取/兑换前先把已经到账的自然回气算进去，避免少领。 */
   private refreshChopChargesForAction(): boolean {
     const changed = refreshChopCharges(this.state, Date.now());
@@ -641,6 +716,7 @@ export class GameController {
         dropRollHit = true;
       }
     }
+    if (drop) this.discoverRelicCodex(drop);
     this.state.chops += 1;
     this.state.dailyChops += 1;
 
@@ -962,6 +1038,7 @@ export class GameController {
 
     this.state.realmLevel = previousRealm + 1;
     this.state.cultivation = 0;
+    this.markCurrentEvolutionSeen();
     this.state.essence += nextRealm.rewardEssence;
     const rewardCharges = this.grantChopCharges(nextRealm.rewardCharges);
     this.syncAutoTimer();
@@ -1299,6 +1376,7 @@ export class GameController {
     this.refreshChopChargesForAction();
     if (cost > 0) this.state.essence -= cost;
     this.state.evolutionPath = pathDef.id;
+    this.markCurrentEvolutionSeen();
     this.syncAutoTimer();
     this.saveNow();
     audio.playBreakthrough();

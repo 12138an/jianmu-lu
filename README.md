@@ -2,7 +2,7 @@
 
 个人自娱的单机修仙放置游戏，项目与全部工作文件都在 **`D:\work\建木录`**。
 
-当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、21 条永久行记目标与「建木行者」称号/头像框、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、境界法相与三条分支进化链（青木 / 赤霄 / 玄月，四阶外观与战斗被动）、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、通关后无尽祟途与每五层轮换的祟厄词缀、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
+当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、21 条永久行记目标与「建木行者」称号/头像框、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、境界法相与三条分支进化链（青木 / 赤霄 / 玄月，四阶外观与战斗被动）、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、通关后无尽祟途与每五层轮换的祟厄词缀、异闻录三卷图鉴（法相/祟影/遗物，分卷集齐奖励）、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
 
 > **本轮重做（2026-12-20）：** 按试玩反馈，从桌面仪表盘改成 **900×1600 的 9:16 竖屏**，尽量贴近《寻道大千》的主界面感觉：左上圆形头像 + 角色名 + 道行 + 灵髓资源；顶部传闻条；深青墨色林间主舞台（月轮、雾气、建木、小妖）；根脉名与境界盖在树根处；修为条（年轮）+ 右侧「养根」金钮；四维横排；4×3 十二器格 + 右侧最近所得竖列；底部四枚功能图标夹着正中央的圆形金色「砍树」大按钮。六项战斗属性仍收进「详细属性」面板，点四维横条或底部「属性」打开。
 >
@@ -22,6 +22,8 @@
 >
 > **2026-12-21 基础版打磨 · 修行手札与上下文提示：** 全新浏览器首次打开自动弹出 `#guide-panel`「修行手札」，四步讲清叩木 / 择器归匣 / 养根渡劫 / 祟试验道，并有随存档状态变化的「现在可以做什么」；点「开始修行」、×、Esc 或暗色背景收起，`localStorage` 的 `jianmu-guide-seen-v1` 记住已读，不再打扰。底部 `#coach-tip` 会按当前目标提醒：先砍树 → 替换第一件遗物 → 领取日课 / 渡劫 → 查看桃露回气 / 藏器匣。底部新增常驻「手札」按钮可随时重开。详见下方「基础版打磨：新手手札与上下文提示」。
 
+> **2026-12-21 接着做 · 异闻录：** 行记面板升级为「行记 / 异闻录」双页签，新增三卷收集图鉴：**法相图录** 3 途 ×4 阶 12 张整身模型（可点开大图）、**祟影异闻**镇祟塔十影 + 四祟厄 + 四座无尽碑共18条原创异闻、**遗物图录**十二器位 × 四器纹 48 格与最高品质记录。分卷集齐可各领一次灵髓与桃露（合计灵髓 +340）；存档仍是 v6，旧档自动补录当前道途/境界与已持有遗物。详见下方「异闻录（图鉴收集）」小节。
+>
 > **长期设计蓝本：《寻道大千》。** 后续的界面布局、信息层级、属性结构与玩法完善，默认以它的主页 / 属性面板 / 装备成长结构为参照，不用再次提醒；只借鉴结构与节奏，不复制其素材、图标、字体、文案或具体美术。项目内记录见 [AGENTS.md](AGENTS.md) 第 2 节“长期产品蓝本”条。
 
 - 技术：Phaser 3 + TypeScript + Vite；设计尺寸 **900×1600，9:16**（桌面浏览器中居中显示）。
@@ -104,6 +106,15 @@
 - **存档与旧档**：`GameState.evolutionPath: EvolutionPathId | null`（初始/重置 null；`parseSave` 只接受 `verdant/crimson/lunar`，旧档缺省 null；v2 迁移测试断言 null）。法相阶段不另存，由 `realmLevel` 推导；`endlessBest` 等既有字段不变。
 - **UI 与互斥**：`#evolution-panel` 内显示当前道途与阶段；三张道途卡（道途印、名号、tagline、当前/下一阶段名、形象描述、四阶链、每阶被动、当前已获、开局吉签、逐阶形象链和选择按钮）；手机 ≤700px 改单列全宽可滚动，`.evolution-card` 100% 宽、`evolution-paths` 1 栏，底部三按钮「法相 / 行记 / 手札」仍适配 390×844。加入 Escape/F1、点遮罩、× 关闭与 Space 拦截；与手札/行记/桃露/日课/藏器/器格/属性/渡劫浮层互斥。突破到结丹的自动弹出只在 `previousRealm<2 && realmLevel>=2 && !evolutionPath` 时触发，不影响既有 0→1、7→8 渡劫流程。avatar class `evo-verdant/crimson/lunar` 与 `is-evolved` 供样式与测试读取。
 - **自动验收（smoke 已通过）**：独立 900×1600 evolutionContext 注入 12 件试器（战攻1200/血9000/防400/敏300，其余战斗属性0，全品质8、器阶10、根3、初始灵髓500、初始 realm1）；筑基未择道 key=`unbound:1`、badge hidden；点突破 1→2 → 结丹演出文字含「可择定法相道途」→ 自动弹出面板（3路径、3启用、badge='!'、current 含首次择道免费）→ key `unbound:2` → 截图 m0-32-evolution-panel.png。点 verdant → path=verdant、essence 不变（首次免费）、toast 含「择定道途·青木道 · 青芽初萌」、badge 隐藏、avatar `evo-verdant is-evolved` 文本「木」、hero-line 含青芽初萌、key `verdant:1`、`evolutionModelKey`/`hero.texture.key`=`evo-verdant-1` → 截图 m0-33-hero-verdant-stage1.png。祟试三连（每轮读取 trial-started 后即 close）：verdant 玩家 title 青木道·青芽初萌、boons ['guard']；转 crimson 扣48、title 赤霄道·丹火凝芒、boons ['edge']；转 lunar 扣48、title 玄月道·月华入怀、boons ['wind']；三份统计比较：verdant.hp>crimson.hp 且 def> 且 counter>；crimson.attack>verdant.attack 且 crit>；lunar.agility>crimson.agility 且 combo/lifesteal>verdant（真实被动 + 开局签 + 四维均生效）。之后 debugSetCultivation 到 realm3/5/8 验 key lunar:2/3/4 与纹理 `evo-lunar-2/3/4`、hero-line 含星纱踏影/归月道果；截图 m0-36-hero-lunar.png；转赤霄（扣48）到 key crimson:4、avatar 赤印、纹理 `evo-crimson-4` → 截图 m0-35-hero-crimson.png；转青木（扣48）到 verdant:4、纹理 evo-verdant-4、avatar 木印 → 截图 m0-34-hero-verdant.png；reload 后 path=verdant/realm8、key verdant:4、hero-line 长生道果、头像/徽标状态、essence 均保留。另 mobile context 在 realm0→2 后点法相：卡 left/right 在 390 内、scrollWidth≤clientWidth、3 条可选 → 截图 m0-37-mobile-evolution.png；tap crimson → path 保存、badge 隐藏、avatar evo-crimson、scene key crimson:1 / texture `evo-crimson-1`，×关闭，无 pageerror。summary `evolutionTest {choiceRealm:2, paths:3, firstChoiceFree:true, switchCost:48, trialBoons:{verdant:['guard'],crimson:['edge'],lunar:['wind']}, trialStats:…, stageKeys:['verdant:1','lunar:2','lunar:3','lunar:4','crimson:4','verdant:4'], modelKeys:['evo-verdant-1','evo-lunar-2','evo-lunar-3','evo-lunar-4','evo-crimson-4','evo-verdant-4','evo-verdant-4'], reloadPersisted:true}`；截图新增 m0-32..37。v2 迁移测试另断言 `evolutionPath===null && endlessBest===0`。
+
+### 异闻录（图鉴收集，v0.3.0 后续更新）
+
+- **入口与双页签**：底部不新增按钮。点「行记」打开同一个 `#journey-panel`，标题下方的 `.journey-view-tabs` 可在「行记 / 异闻录」间切换；切到异闻录时，同一张卡片的印章、引题与标题改成「录 / 建木异闻 · 万物有录 / 异闻录」，内容区换成 `#codex-view`。异闻录内再分三卷：**法相图录 / 祟影异闻 / 遗物图录**（`.codex-tabs`），每个页签自带 `已录 n / 总数`，集齐可领时带「可领」提示。
+- **法相图录**：三途 × 四阶 = **12 张整身模型卡**，直接复用 `src/assets/heroes/evolution_*_*.webp`。未点亮的卡片保留模型剪影、显示「n 阶 · 未现」；已点亮显示模型、阶段名与形象描述。`evolutionSeenMask` 为 12 位记录（3 途 × 4 阶）：择道、突破、读档补录与 `debugSetCultivation` 都会由 `markEvolutionStagesSeen` 把**所选道途的 1..N 阶整段点亮**，转修时之前点亮的道途保留。点已点亮大卡打开 `#codex-lightbox`：显示整身大图、当前被动（`evolutionBonusSummary`）、每趟祟试开局吉签数量；×、点暗色背板或 Escape 可关，打开大图时按 Escape 只关大图、不关闭异闻录。锁定卡不可点。
+- **祟影异闻**：三组共 **18 条**——镇祟塔十道旧影（首通 `towerCleared >= 层数` 点亮，含终章镇祟王）、四种祟厄（`endlessBest >= 11/16/21/26`）、四座无尽碑（首次越过第 11/16/21/26 层）。每条有原创短异闻与出处/特性；未击败/未越过时只显示「未遇/未录」和下一层提示，解锁后显示名字、层数、词缀说明与异闻。读档按已有 `towerCleared` 与 `endlessBest` 自动重算，无额外计数。
+- **遗物图录**：十二器位 × 四器纹 = **48 格**。掉落由 `createDrop` 生成时，controller 的 `discoverRelicCodex` 把该器位×器纹组合写进 `relicCodex[slotId * 4 + runeIndex]` 并保留最高品质（-1 未识；0..8 对应凡..道）。所以即使后来分解/换装/锁定，图录仍记得；读档时 controller 还会从当前十二器、藏器匣与换装预设补录旧档。卡片显示器位·器纹名、最高见过品质（颜色随品质变化），未识只显示灰格。
+- **分卷奖励与存档**：每卷集齐后该页签的 `.codex-claim` 可领取一次：法相图录 **灵髓 +60 / 桃露 +3**；祟影异闻 **灵髓 +120 / 桃露 +4**；遗物图录 **灵髓 +160 / 桃露 +5**（桃露受现有上限影响，按实际入账）。三卷合计灵髓 +340。`codexClaimedMask` 3 位记录已领；重复点击、未集齐、未经过验证的分卷 id 都会被 controller 拒绝。**点亮本身不额外发资源，不新增货币**；领取奖励与行记奖励独立。存档仍是 **v6**：新增 `evolutionSeenMask`（0..4095）、`relicCodex`（长度 48、-1..8 的整数数组）、`codexClaimedMask`（0..7）；旧档缺省由 `parseSave` 补默认，controller 构造时再从当前道途/境界与已持有遗物补录，不丢已有进度；v2 迁移测试仍通过。
+- **自动验收（smoke 已通过）**：独立 `codexContext`（900×1600）新档点「行记」默认标题为「行记」→ 点 `#journey-tab-codex`：标题「异闻录」、内容区切换、三页签分别为 `0 / 12`、`0 / 18`、`0 / 48`、法相 12 张全未现且领取禁用。随后 `forceDrop(1)` 真掉一件遗物 → state.relicCodex 只点亮 1 格、异闻录页签变 `1 / 48`、遗物页对应格可点亮。设 `evolutionPath=verdant`、`realmLevel=2` 并 `debugSetCultivation` → 只亮青木 1 阶；到 realm8 → 亮青木 1–4 阶；转 lunar 到 realm8 → 共亮 8 阶（保留青木四阶）。构造完整状态（evolutionSeenMask=4095、towerCleared=10、endlessBest=26、relicCodex 48 格）→ 12/12、18/18、48/48，法相领取按钮启用且文案含桃露 +3 / 灵髓 +60；截图 m0-38..40。点 lunar 4 阶开大图：src 含 `evolution_lunar_4`、标题含归月道果、描述含满月星河与「每趟祟试开局」，截图 m0-41；Escape 先关大图、异闻录仍在。逐卷领取：掩码 0→1、→3、→7，灵髓恰好 +60/+120/+160 合计 +340，按钮变「已领分卷奖励」且 disabled；reload 后三卷计数、4095 位图、towerCleared=10、endlessBest=26、48 格遗物与掩码 7 全保留，再开异闻录仍已领；切回行记页签标题与内容恢复。手机独立 context（390×844，isMobile+hasTouch）富状态：3 个分卷页签和 12 张已点亮法相卡均在 390px 内，`document.documentElement.scrollWidth<=390`、`#codex-view.scrollWidth-clientWidth<=1`，截图 m0-42-mobile-codex.png；touch 切祟影 18 条/遗物 48 格、点已亮法相开大图、×关闭、无 pageerror。summary：`codexTest {tabs:3, evolution:12, shadow:18, relic:48, relicDiscoveredByDrop:true, evolutionSeenByStage:true, lightboxOpened:true, claimedMask:7, rewardEssence:340, reloadPersisted:true, mobileFit:true, mobileTabs:3}`；截图新增 m0-38..42。大图与图鉴视觉要点：桌面 3 列 ×4 张法相按道途分组、遗物 4 列×12 行；手机法相 2 列/组、遗物 2 列、祟影单列，均不横向溢出。
 
 也可以手动在 `D:\work\建木录` 下执行：
 
@@ -226,6 +237,16 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 ![玄月道·归月道果（真仙极境）：满月星河、银蓝神袍、星羽双翼与法杖的玄月星神整身新模型，头像换成月印](docs/screenshots/m0-36-hero-lunar.png)
 
 ![手机法相面板（390×844）：单列可滚，三张道途卡与转修按钮完整可点](docs/screenshots/m0-37-mobile-evolution.png)
+
+![异闻录·法相图录：三途四阶十二张整身模型卡，已点亮可点开大图，未现显示剪影，集齐后领取分卷奖励](docs/screenshots/m0-38-codex-evolution.png)
+
+![异闻录·祟影异闻：十道塔中旧影、四种祟厄、四座无尽碑共十八条，记录原创短异闻与出处](docs/screenshots/m0-39-codex-shadow.png)
+
+![异闻录·遗物图录：十二器位 × 四器纹共四十八格，记录最高见过品质](docs/screenshots/m0-40-codex-relic.png)
+
+![法相图录整身大图：玄月道·归月道果（真仙极境），显示当前被动与每趟祟试开局吉签](docs/screenshots/m0-41-codex-lightbox.png)
+
+![手机端异闻录（390×844）：行记/异闻录双页签、三卷分卷与两列法相卡片，不横向溢出](docs/screenshots/m0-42-mobile-codex.png)
 
 > 以上截图由自动验收脚本截取；画面里的高额道行与灵髓是测试注入值，用来看 UI、树形、器纹与数值，不是正常开局。旧版横屏总览图 `m0-07-root-stages.jpg` 已随改版删除。
 

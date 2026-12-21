@@ -385,23 +385,30 @@
         </div>
 
         <div id="journey-panel" class="journey-panel" hidden>
-          <div class="journey-card" role="dialog" aria-modal="true" aria-label="行记目标">
-            <button id="journey-close" type="button" class="journey-close" aria-label="关闭行记">×</button>
+          <div class="journey-card" role="dialog" aria-modal="true" aria-label="行记与异闻录">
+            <button id="journey-close" type="button" class="journey-close" aria-label="关闭行记与异闻录">×</button>
             <div class="journey-head">
-              <span class="journey-seal" aria-hidden="true">记</span>
+              <span id="journey-seal" class="journey-seal" aria-hidden="true">记</span>
               <div>
-                <div class="journey-kicker">建木行记 · 走过必留痕</div>
-                <h2 class="journey-title">行记</h2>
+                <div id="journey-kicker" class="journey-kicker">建木行记 · 走过必留痕</div>
+                <h2 id="journey-title" class="journey-title">行记</h2>
               </div>
             </div>
-            <p class="journey-lead">这些不是限时任务，而是你走过建木的印记。达成后手动领取桃露与灵髓；<b>全部行记领取完毕</b>可得称号「建木行者」与行者头像框。</p>
-            <div class="journey-summary" aria-live="polite">
-              <span>已完成 <b id="journey-complete">0</b> / <span id="journey-total">0</span></span>
-              <span>已领取 <b id="journey-claimed">0</b> / <span id="journey-total-2">0</span></span>
-              <div class="journey-progress" aria-hidden="true"><i id="journey-progress-fill"></i></div>
+            <div class="journey-view-tabs" role="tablist" aria-label="行记与异闻录">
+              <button id="journey-tab-goals" type="button" class="journey-view-tab is-active" role="tab" aria-selected="true" data-journey-view="goals">行记</button>
+              <button id="journey-tab-codex" type="button" class="journey-view-tab" role="tab" aria-selected="false" data-journey-view="codex">异闻录</button>
             </div>
-            <div id="journey-groups" class="journey-groups"></div>
-            <div class="journey-foot">行记永久保留；奖励领取后不会随日课重置或换装消失。</div>
+            <div id="journey-goals-view" class="journey-goals-view">
+              <p class="journey-lead">这些不是限时任务，而是你走过建木的印记。达成后手动领取桃露与灵髓；<b>全部行记领取完毕</b>可得称号「建木行者」与行者头像框。</p>
+              <div class="journey-summary" aria-live="polite">
+                <span>已完成 <b id="journey-complete">0</b> / <span id="journey-total">0</span></span>
+                <span>已领取 <b id="journey-claimed">0</b> / <span id="journey-total-2">0</span></span>
+                <div class="journey-progress" aria-hidden="true"><i id="journey-progress-fill"></i></div>
+              </div>
+              <div id="journey-groups" class="journey-groups"></div>
+              <div class="journey-foot">行记永久保留；奖励领取后不会随日课重置或换装消失。</div>
+            </div>
+            <div id="codex-view" class="codex-view" hidden></div>
           </div>
         </div>
 
@@ -419,6 +426,14 @@
             <div class="evolution-current" id="evolution-current">结成金丹后开启法相进化；择定道途后随境界自动成长。</div>
             <div class="evolution-paths" id="evolution-paths"></div>
             <div class="evolution-foot">首次择道免费；改换道途需灵髓 48。已获得的境界、法相阶段与装备不会因转修重置。</div>
+          </div>
+        </div>
+
+        <div id="codex-lightbox" class="codex-lightbox" hidden role="dialog" aria-modal="true" aria-label="法相大图">
+          <div class="codex-lightbox-inner">
+            <button id="codex-lightbox-close" type="button" class="codex-lightbox-close" aria-label="关闭大图">×</button>
+            <img id="codex-lightbox-img" class="codex-lightbox-img" alt="" draggable="false">
+            <div class="codex-lightbox-caption"><b id="codex-lightbox-title"></b><span id="codex-lightbox-desc"></span></div>
           </div>
         </div>
 

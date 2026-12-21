@@ -1,6 +1,6 @@
 # 《建木录》美术圣经
 
-> 状态：v0.25（M0 可玩版 / 应用版 v0.3.0 · 第二十四轮：整身进化模型替换）
+> 状态：v0.26（M0 可玩版 / 应用版 v0.3.0 · 第二十五轮：异闻录图鉴收集）
 > 美术总方向：**国风修仙 · Q 版萌系志怪**。同一种画风，不同的原创小妖。
 > 当前：整体为**深青墨林 + 国风手绘动漫小妖**，900×1600 竖屏；主角是 **Stable Horde Z-Image-Turbo** 生成、去底裁剪后的原创国风动漫小猿妖（`src/assets/char_hero_ink.png`，598×800 透明 PNG）：赭棕高马尾朱红发带、浓眉斜飞、半眯琥珀金眸、小虎牙坏笑、墨绿交领短袍、红腰带、青玉佩、肩扛石斧；粗黑手绘墨线 + 低饱和淡彩。不再使用程序赛璐璐、偏西方绘本的 FLUX 水墨水彩版或最初橘红 AI 图。建木、远山、月轮、雾气、纸纹、粒子、图标与 UI 均为程序绘制或 CSS；音效全部 Web Audio 合成。
 > 试玩反馈：第一轮撤下墨团纸偶、重做鹿角小妖与自然建木；第二轮反馈“鹿角小妖改为更顺畅的猿类形象，各部位浑然一体，参考《寻道大千》的小妖气质”。本版据此把主角替换为灵猿小妖；鹿角小妖旧稿归档到 `art_src/archive/deer-v1/`，不再被游戏使用。
@@ -307,3 +307,12 @@
 - 母图用 AI Horde Z-Image-Turbo（seed 4150136267，768×1024，steps8，cfg1，k_euler）按各阶独立提示词生成：`art_src/hero-evolution-v1/generate_evolution_horde.mjs`（12 PNG）与 contact-raw.jpg；`process_evolution_art.py` 去暖纸底、bbox裁切、10px安全边、最长边900，产出 PNG 母版 `art_src/hero-evolution-v1/processed-png/evolution_{path}_{1..4}.png`，再编码透明 WebP quality90 到 `src/assets/heroes/evolution_{path}_{1..4}.webp`（12 张合计约1.3MB）；contact-cutout.jpg 审图。风格仍粗墨线、淡彩国风、有手绘明暗，非赛璐璐硬边；不借原作素材。
 - 游戏内 ChopScene 改为 `hero.setTexture(`evo-<path>-<stage>`)` 等比缩放（高限368/398/426/456，宽限320/370/410/440），较宽阶段略左移；heroAura 只保留道途色柔光呼吸；原 Base 猿妖（引气、筑基金环、结丹未择道）仍用 `char_hero_ink.png`。头像印字木/焰/月、道途色框、hero-line阶段名与转修/突破光柱粒子保留。
 - 视觉验收重截 m0-32-evolution-panel.png、m0-33-hero-verdant-stage1.png、m0-34-hero-verdant.png、m0-35-hero-crimson.png、m0-36-hero-lunar.png、m0-37-mobile-evolution.png。
+
+
+### 异闻录视觉增补（v0.3.0 后续，2026-12-21）
+
+- 主题：`行记` 卡内同构双页签，选中异闻录时印章由「记」变「录」、引题「建木异闻 · 万物有录」、标题「异闻录」；底部不增按钮。三卷 `.codex-tabs` 采用深青底、细金边、亮金选中态，未领/可领分别以灰/金提示。
+- 法相图录用现有 12 张整身透明模型作为图鉴卡：每条道途一组 4 列（手机 2 列），道途色只用于光晕/边框与阶段名；未点亮时整图剪影 `filter:brightness(0) saturate(0) opacity(.3)`，点亮后保留原色并可用 `#codex-lightbox` 查看整身大图。
+- 祟影异闻：镇祟塔十影 2 列、四种祟厄 2 列、四座无尽碑 2 列（手机单列）；采用圆印章+金色/橙色字、深色卡片、竖排短题与原创异闻正文，未遇留白。全 18 条均为原创文本，不借用原作怪物名或故事。
+- 遗物图录：48 格（12 器位×4 器纹），四列桌面/两列手机，每格左侧品质色边与器位字印，右侧「器位 · 器纹」+「最高 X 品」；未识灰色弱化。只使用现有程序 UI 与颜色 token，不增新位图。
+- 验收截图：m0-38-codex-evolution.png（法相图录）、m0-39-codex-shadow.png（祟影异闻）、m0-40-codex-relic.png（遗物图录）、m0-41-codex-lightbox.png（归月道果大图）、m0-42-mobile-codex.png（390×844 手机异闻录）。

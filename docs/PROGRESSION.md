@@ -1,6 +1,6 @@
 # 《建木录》成长与节奏设计
 
-> 状态：v0.22 / 应用版 v0.3.0（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + Android WebView 应用 / GitHub Pages / 检查更新 + 行记目标 21 条 + 无尽祟途 + 境界法相三途（整身模型12张） + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
+> 状态：v0.23 / 应用版 v0.3.0（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + Android WebView 应用 / GitHub Pages / 检查更新 + 行记目标 21 条 + 无尽祟途 + 境界法相三途（整身模型12张） + 异闻录三卷图鉴（法相12 / 祟影18 / 遗物48，分卷奖励） + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
 > 目标：让玩家在“叩木 → 得物 → 变强 → 解锁新东西 → 再叩木”的循环里，持续感到自己在成长；节奏循序渐进，不靠付费、打卡或数值墙拖时间。
 > 适用范围：单人桌面游戏。无联网、无账号、无内购、无广告、无 PVP。
 > 长期产品蓝本：《寻道大千》。后续界面布局、信息层级、属性结构与成长玩法的完善默认以它为参照，不用再次提醒；只借鉴结构与节奏，数值、命名、素材与视觉仍原创。
@@ -498,6 +498,19 @@
 - 接入：ChopScene imports 12 个 WebP URL、preload `evo-<path>-<stage>`；updateHeroAppearance → applyEvolutionHeroModel `hero.setTexture`，按 stage 的 height/width limits 等比缩放并轻微左移；筑基/未择道仍用 inkHero+金环道基；删除旧的 drawEvolvedHero/叠层 helper 与 evolutionFeatherCount，保留 heroAura 呼吸道途光和 evolutionChanged/Breakthrough 光柱粒子；新增 public evolutionModelKey 供 smoke 验证真实纹理；模型 key 存 `evo-<path>-<stage>`。
 - 测试：smoke evolutionTest 改为验证 `evolutionModelKey`/`hero.texture.key` 为 evo-verdant-1 / evo-lunar-2/3/4 / evo-crimson-4 / evo-verdant-4 并 reload 保留；summary modelKeys 数组；mobile 断言 crimson:1 → texture evo-crimson-1。旧 0→1 等流程不变。截图 m0-32..37 重生成（各阶均为新模型）。
 
+
+### 4.23 异闻录·图鉴收集（2026-12-21）
+
+- 动机：行记解决阶段目标、无尽解决长期挑战、整身法相解决形象变化之后，需要一个把「已见遗物、已击败祟影、已解锁法相与世界观」收集并回看的地方；同时补完「录」的主题。
+- 入口：不新增底部按钮。底部「行记」→同一 `#journey-panel` 内双页签「行记 / 异闻录」，切到异闻录后标题/印章/引题变为「异闻录 / 录 / 建木异闻 · 万物有录」，`#codex-view` 内三卷 `.codex-tabs`：法相图录、祟影异闻、遗物图录；每个页签显示已录 n/总数与可领提示。
+- 法相图录：3 途 × 4 阶 = 12 张整身 WebP 模型卡，复用现有 12 张贴图；锁定时亮度 0 剪影 +「未现」，点亮后可点开 `#codex-lightbox` 大图（当前被动 `evolutionBonusSummary` + 每趟开局吉签数量），Escape/×/背板关闭，lightbox 打开时 Escape 优先只关大图。`evolutionSeenMask` 12 位，`markEvolutionStagesSeen` 在择道、突破、读档补录、debugSetCultivation 时把所选道途 1..N 阶整段点亮，转修保留旧道途。
+- 祟影异闻：18 条 = 镇祟塔十道旧影（`towerCleared>=层`）+ 四种祟厄 + 四座无尽碑（`endlessBest>=11/16/21/26`）。每条有原创短异闻（`CODEX_TOWER_ENTRIES` 10 条 lore、`CODEX_AFFIX_ENTRIES` 4 条、`CODEX_ENDLESS_ENTRIES` 4 条）；未遇只显示未录与下一层提示。由已有通关/最高层派生，无新计数器。
+- 遗物图录：十二器位 × 四器纹 = 48 格。`GameState.relicCodex: number[48]` 记录最高品质（-1 未识，0..8 凡..道）。`discoverRelicCodex(item)` 在 chop/forceDrop 生成掉落时写入 slot*4+runeIndex 的最高 qualityIndex；controller 构造 `backfillCodexFromOwned` 从当前十二器、藏器匣与换装预设补录旧档。分解/换装/锁定不会清除已点亮记录。
+- 奖励：`CODEX_SECTIONS` 三卷；集齐后该页签 claim 可领一次：法相图录 灵髓+60/桃露+3，祟影异闻 灵髓+120/桃露+4，遗物图录 灵髓+160/桃露+5（桃露按 grantChopCharges 上限实际入账）；合计灵髓+340。`onClaimCodexSection` 验证分卷 id、未领且 `codexSectionComplete`；新事件 `EVENTS.uiClaimCodexSection`；`codexClaimedMask` 3 位，重领/未集齐一律拒绝。点亮本身不发额外资源、不新增货币。
+- 存档仍 v6：`evolutionSeenMask`、`relicCodex`、`codexClaimedMask` 三个新字段由 `parseSave` 缺省与 clamp（旧档兼容），controller 读档补录；v2 迁移仍通过。
+- UI/样式：`Hud.ts` 改双页签 chrome（#journey-seal/kicker/title、#journey-goals-view、#codex-view、#codex-lightbox）；渲染函数 renderCodexView / renderEvolutionCodex / renderShadowCodex / renderRelicCodex；桌面法相按道途分组 4 列、遗物 4 列×12 行、祟影 2 列；≤700px 法相 2 列/组、遗物 2 列、祟影单列、页签换行、claim 全宽；样式 `.journey-view-tabs`、`.codex-*` 与 lightbox。
+- 验收：smoke 新增独立 codexContext 与 codexMobileContext（390×844）。验证新档三卷 0/12、0/18、0/48与全锁；forceDrop(1) → relicCodex 1 格、1/48、遗物页 1 格点亮；debugSetCultivation verdant realm2/8 → 1/4 阶，转 lunar realm8 → 8 阶；完整状态 12/18/48、claim 启用；lightbox src evolution_lunar_4、标题归月道果、描述满月星河与每趟祟试开局、Escape 只关大图；逐卷领取 mask 0→1→3→7、essence +340、按钮已领 disabled；reload 保留；切回行记恢复。mobile：3 tabs + 12 evo cards 在390内、scrollWidth<=390/viewOverflow<=1，tap切祟影18/遗物48，开大图与×关闭，无 pageerror。summary codexTest；截图 m0-38..42。
+
 ---
 
 ## 5. 中后期系统设计
@@ -645,6 +658,7 @@
 - [x] 无尽祟途：10层圆满后11层起无限，每5层轮换狂祟/坚壁/疾风/蚀血；新纪录首胜灵髓、重复旧层无奖励；吉签继承叠加；endlessBest + 五层碑重入；终章「踏入无尽」按钮/快捷格「无尽」。smoke 连打11→16层验词缀、奖励合计57936、最佳16持久、旧层0、败北重入吉签清空；截图 m0-27..m0-31。
 - [x] 境界法相三途（青木/赤霄/玄月）：结丹自动择道（首次免费，转修灵髓48），四阶随境界成长；每途独立战斗被动+开局吉签；角色外观逐阶更帅（灵环/三翼肩甲/四翼披风/五翼三重神环；青木叶翼枝角、赤霄焰羽焰角金冠、玄月月牙星羽），头像印字与法相称号联动；evolutionPath持久化；smoke/手机验证，截图 m0-32..m0-37。
 - [x] 整身进化模型替换（用户反馈后）：12张独立整身透明立绘（3道途×4阶，AI Horde Z-Image-Turbo生成、本地去底裁切），从少年→青年→法相→神君的完整新造型；ChopScene改真实 hero.setTexture + 自适应缩放，删除原叠层；新增 evolutionModelKey；smoke 验证纹理 key 与reload；文档/截图更新，上线。
+- [x] 异闻录·图鉴收集（v0.3.0 后续）：行记面板双页签，三卷（法相图录12整身模型卡+click大图、祟影异闻18条原创异闻、遗物图录48格最高品质）；evolutionSeenMask/relicCodex/codexClaimedMask 存档 v6 兼容；分卷集齐奖励 灵髓+340/桃露共12上限；smoke/codexContext+codexMobileContext全通过；截图 m0-38..42，已上线。
 - [x] 12 个部位与 9 档品质都能出现（调试面板可强制高品质方便验证）。
 - [x] 换装、分解灵髓、道行滚动正确；刷新后进度保留（本地存档）。
 - [x] 顶部栏清楚显示道行、桃露余量、灵髓、已叩、已得；树根处显示年轮/掉率、根脉阶位与下一阶解锁；主界面下方显示十二器与最近所得。

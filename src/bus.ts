@@ -50,6 +50,7 @@ export const EVENTS = {
   uiClaimDailyTask: 'ui:claim-daily-task',
   uiClaimJourneyGoal: 'ui:claim-journey-goal',
   uiChooseEvolution: 'ui:choose-evolution',
+  uiClaimCodexSection: 'ui:claim-codex-section',
   uiBuyChopCharges: 'ui:buy-chop-charges',
   uiReset: 'ui:reset',
 } as const;

@@ -2178,6 +2178,243 @@ try {
   check(evolutionErrors.length === 0, `境界法相流程不应有页面错误：${evolutionErrors.join(' | ')}`);
   await evolutionContext.close();
 
+  // —— 异闻录：行记/异闻录切换、三卷图鉴、真实掉落发现、法相逐阶点亮、整身大图、分卷奖励、持久化与手机适配 ——
+  const codexContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const codexPage = await codexContext.newPage();
+  const codexErrors = [];
+  codexPage.on('pageerror', (error) => codexErrors.push(`pageerror: ${error.message}`));
+  await codexPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(codexPage);
+  await codexPage.locator('#journey-btn').click();
+  await codexPage.waitForSelector('#journey-panel:not([hidden])', { timeout: 1000 });
+  await codexPage.waitForTimeout(180);
+  check((await codexPage.locator('#journey-title').textContent()) === '行记', '默认打开行记面板时应停留在行记页');
+  await codexPage.locator('#journey-tab-codex').click();
+  await codexPage.waitForFunction(() => document.getElementById('codex-view') && !document.getElementById('codex-view').hidden, undefined, { timeout: 1000 });
+  await codexPage.waitForTimeout(240);
+  const codexInitial = await codexPage.evaluate(() => ({
+    title: document.getElementById('journey-title')?.textContent,
+    kicker: document.getElementById('journey-kicker')?.textContent,
+    goalsHidden: Boolean(document.getElementById('journey-goals-view')?.hidden),
+    viewHidden: Boolean(document.getElementById('codex-view')?.hidden),
+    goalTabActive: document.getElementById('journey-tab-goals')?.classList.contains('is-active') === true,
+    codexTabActive: document.getElementById('journey-tab-codex')?.classList.contains('is-active') === true,
+    tabs: [...document.querySelectorAll('.codex-tab')].map((el) => el.textContent ?? ''),
+    evoCards: document.querySelectorAll('.codex-evo-card').length,
+    evoLocked: document.querySelectorAll('.codex-evo-card.is-locked').length,
+    claimDisabled: document.querySelectorAll('.codex-claim:disabled').length,
+  }));
+  check(codexInitial.title === '异闻录' && codexInitial.goalsHidden && !codexInitial.viewHidden && codexInitial.codexTabActive && !codexInitial.goalTabActive, '行记面板内切到异闻录后应切换标题、页签与内容区');
+  check((codexInitial.kicker ?? '').includes('建木异闻') && codexInitial.tabs.length === 3, '异闻录应显示建木异闻标题与三个分卷页签');
+  check(codexInitial.tabs[0]?.includes('0 / 12') && codexInitial.tabs[1]?.includes('0 / 18') && codexInitial.tabs[2]?.includes('0 / 48'), '新档三卷图鉴计数应分别为 0/12、0/18、0/48');
+  check(codexInitial.evoCards === 12 && codexInitial.evoLocked === 12 && codexInitial.claimDisabled === 1, '新档法相图录应有 12 张未点亮卡片，未集齐时领取按钮禁用');
+
+  // 真实掉落发现：forceDrop 产出遗物后，器位×器纹组合及品质应写进图录（不再要求额外领取徽章）。
+  await codexPage.evaluate(() => window.__JIANMU.controller.forceDrop(1));
+  await codexPage.waitForTimeout(420);
+  const codexAfterDrop = await gameState(codexPage);
+  const codexRelicDiscoveredByDrop = codexAfterDrop.state.relicCodex.filter((quality) => quality >= 0).length === 1;
+  check(codexRelicDiscoveredByDrop, '获得一件遗物后遗物图录应记录其器位×器纹组合');
+  await codexPage.waitForFunction(() => [...document.querySelectorAll('.codex-tab')].some((el) => (el.textContent ?? '').includes('1 / 48')), undefined, { timeout: 1500 });
+  await codexPage.locator('.codex-tab[data-codex-tab="relic"]').click();
+  await codexPage.waitForTimeout(160);
+  check(await codexPage.locator('.codex-relic-card:not(.is-locked)').count() === 1, '遗物图录对应格应点亮，其余 47 格保持未识');
+
+  // 法相图录真实随道途与境界点亮（通过 debugSetCultivation 触发正式的 markCurrentEvolutionSeen）。
+  await codexPage.locator('.codex-tab[data-codex-tab="evolution"]').click();
+  await codexPage.waitForTimeout(140);
+  await codexPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.state.evolutionPath = 'verdant';
+    c.state.evolutionSeenMask = 0;
+    c.state.realmLevel = 2;
+    c.debugSetCultivation(0, 2);
+  });
+  await codexPage.waitForTimeout(240);
+  check(await codexPage.locator('.codex-evo-card:not(.is-locked)').count() === 1 && await codexPage.locator('.codex-evo-card:not(.is-locked)[data-path="verdant"][data-stage="1"]').count() === 1, '结丹择青木后法相图录只点亮 verdant 1 阶');
+  await codexPage.evaluate(() => window.__JIANMU.controller.debugSetCultivation(0, 8));
+  await codexPage.waitForTimeout(240);
+  check(await codexPage.locator('.codex-evo-card:not(.is-locked)').count() === 4, '青木到真仙应点亮该道途 1–4 阶整条进化链');
+  await codexPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.state.evolutionPath = 'lunar';
+    c.debugSetCultivation(0, 8);
+  });
+  await codexPage.waitForTimeout(260);
+  check(await codexPage.locator('.codex-evo-card:not(.is-locked)').count() === 8, '转修玄月到真仙应再点亮玄月 1–4 阶，已点亮的青木四阶保留');
+
+  // 完整图鉴状态：验证三卷计数、奖励按钮、整身大图，再逐卷领取奖励。
+  await codexPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.state.evolutionSeenMask = 4095;
+    c.state.towerCleared = 10;
+    c.state.endlessBest = 26;
+    c.state.relicCodex = Array.from({ length: 48 }, (_, index) => ((index * 5) % 9));
+    c.state.codexClaimedMask = 0;
+    c.saveNow();
+    c.emitState('charges');
+  });
+  await codexPage.waitForTimeout(360);
+  const codexReady = await codexPage.evaluate(() => ({
+    tabs: [...document.querySelectorAll('.codex-tab')].map((el) => el.textContent ?? ''),
+    evoUnlocked: document.querySelectorAll('.codex-evo-card:not(.is-locked)').length,
+    evoLocked: document.querySelectorAll('.codex-evo-card.is-locked').length,
+    claimEnabled: document.querySelectorAll('.codex-claim:not(:disabled)').length,
+    claimText: document.querySelector('.codex-claim')?.textContent ?? '',
+  }));
+  check(codexReady.evoUnlocked === 12 && codexReady.evoLocked === 0 && codexReady.claimEnabled === 1, '集齐法相图录后 12 张整身模型应全部点亮且领取按钮启用');
+  check(codexReady.tabs[0]?.includes('12 / 12') && codexReady.tabs[1]?.includes('18 / 18') && codexReady.tabs[2]?.includes('48 / 48') && codexReady.claimText.includes('桃露 +3') && codexReady.claimText.includes('灵髓 +60'), '三卷集齐计数与法相图录分卷奖励文案应正确');
+  await codexPage.screenshot({ path: join(shots, 'm0-38-codex-evolution.png') });
+
+  await codexPage.locator('.codex-tab[data-codex-tab="shadow"]').click();
+  await codexPage.waitForTimeout(220);
+  const codexShadowReady = await codexPage.evaluate(() => ({
+    total: document.querySelectorAll('.codex-shadow-card').length,
+    unlocked: document.querySelectorAll('.codex-shadow-card:not(.is-locked)').length,
+    tower: document.querySelectorAll('.codex-shadow-card:not(.is-locked) .codex-status').length,
+    claimEnabled: document.querySelectorAll('.codex-claim:not(:disabled)').length,
+  }));
+  check(codexShadowReady.total === 18 && codexShadowReady.unlocked === 18 && codexShadowReady.claimEnabled === 1, '塔十层、四祟厄、四座无尽碑全部解锁后祟影异闻应点亮 18 条并可领奖');
+  await codexPage.screenshot({ path: join(shots, 'm0-39-codex-shadow.png') });
+
+  await codexPage.locator('.codex-tab[data-codex-tab="relic"]').click();
+  await codexPage.waitForTimeout(220);
+  check(await codexPage.locator('.codex-relic-card').count() === 48 && await codexPage.locator('.codex-relic-card:not(.is-locked)').count() === 48, '遗物图录应显示 12 器位×4 器纹共 48 格且可全部点亮');
+  await codexPage.screenshot({ path: join(shots, 'm0-40-codex-relic.png') });
+
+  await codexPage.locator('.codex-tab[data-codex-tab="evolution"]').click();
+  await codexPage.waitForTimeout(180);
+  await codexPage.locator('.codex-evo-card[data-path="lunar"][data-stage="4"]').click();
+  await codexPage.waitForFunction(() => !document.getElementById('codex-lightbox').hidden, undefined, { timeout: 1000 });
+  await codexPage.waitForTimeout(260);
+  const codexLightbox = await codexPage.evaluate(() => ({
+    visible: !document.getElementById('codex-lightbox').hidden,
+    src: document.getElementById('codex-lightbox-img').getAttribute('src') ?? '',
+    title: document.getElementById('codex-lightbox-title')?.textContent ?? '',
+    desc: document.getElementById('codex-lightbox-desc')?.textContent ?? '',
+  }));
+  check(codexLightbox.visible && codexLightbox.src.includes('evolution_lunar_4') && codexLightbox.title.includes('归月道果'), '点击已点亮法相大卡应弹出对应整身模型大图');
+  check(codexLightbox.desc.includes('满月星河') && codexLightbox.desc.includes('每趟祟试开局'), '法相大图应显示形象说明、当前被动与开局吉签');
+  await codexPage.screenshot({ path: join(shots, 'm0-41-codex-lightbox.png') });
+  await codexPage.keyboard.press('Escape');
+  await codexPage.waitForTimeout(180);
+  check(await codexPage.locator('#codex-lightbox').isHidden() && await codexPage.locator('#journey-panel').isVisible(), 'Escape 应先关闭法相大图并保留异闻录面板');
+
+  const codexEssenceBeforeClaims = (await gameState(codexPage)).state.essence;
+  await codexPage.locator('.codex-claim:not(:disabled)').click();
+  await codexPage.waitForTimeout(260);
+  const codexAfterEvolutionClaim = await gameState(codexPage);
+  check(codexAfterEvolutionClaim.state.codexClaimedMask === 1 && codexAfterEvolutionClaim.state.essence === codexEssenceBeforeClaims + 60, '领取法相图录分卷奖励应发灵髓 +60 并置位领取掩码');
+  check((await codexPage.locator('.codex-claim').textContent()) === '已领分卷奖励' && await codexPage.locator('.codex-claim').isDisabled(), '领取后法相图录奖励按钮应变为已领并禁用');
+  await codexPage.locator('.codex-tab[data-codex-tab="shadow"]').click();
+  await codexPage.waitForTimeout(180);
+  await codexPage.locator('.codex-claim:not(:disabled)').click();
+  await codexPage.waitForTimeout(240);
+  await codexPage.locator('.codex-tab[data-codex-tab="relic"]').click();
+  await codexPage.waitForTimeout(180);
+  await codexPage.locator('.codex-claim:not(:disabled)').click();
+  await codexPage.waitForTimeout(280);
+  const codexAfterClaims = await gameState(codexPage);
+  check(codexAfterClaims.state.codexClaimedMask === 7 && codexAfterClaims.state.essence === codexEssenceBeforeClaims + 340, '三卷奖励合计应发灵髓 +340 并把领取掩码置为 7');
+  check(await codexPage.locator('.codex-claim').isDisabled() && (await codexPage.locator('.codex-claim').textContent()) === '已领分卷奖励', '第三卷领取后按钮也应显示已领并禁止重复领取');
+
+  await codexPage.reload({ waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(codexPage);
+  await codexPage.waitForTimeout(260);
+  const codexReload = await gameState(codexPage);
+  check(codexReload.state.evolutionSeenMask === 4095 && codexReload.state.towerCleared === 10 && codexReload.state.endlessBest === 26 && codexReload.state.codexClaimedMask === 7, '刷新后法相图录、祟影解锁进度与分卷领取掩码应完整保留');
+  check(codexReload.state.relicCodex.length === 48 && codexReload.state.relicCodex.filter((quality) => Number.isInteger(quality) && quality >= 0 && quality < 9).length === 48, '刷新后遗物图录 48 格记录应保留');
+  await codexPage.locator('#journey-btn').click();
+  await codexPage.waitForSelector('#journey-panel:not([hidden])', { timeout: 1000 });
+  await codexPage.waitForTimeout(160);
+  await codexPage.locator('#journey-tab-codex').click();
+  await codexPage.waitForTimeout(220);
+  check((await codexPage.locator('.codex-tab').allTextContents()).join('|').includes('12 / 12') && await codexPage.locator('.codex-evo-card:not(.is-locked)').count() === 12, '刷新后重新打开异闻录应仍显示完整三卷记录');
+  check(await codexPage.locator('.codex-claim').isDisabled() && (await codexPage.locator('.codex-claim').textContent()) === '已领分卷奖励', '刷新后法相图录已领状态应保留');
+  await codexPage.locator('#journey-tab-goals').click();
+  await codexPage.waitForTimeout(160);
+  check((await codexPage.locator('#journey-title').textContent()) === '行记' && await codexPage.locator('#journey-goals-view').isVisible() && await codexPage.locator('#codex-view').isHidden(), '切回行记页签应恢复行记内容与标题');
+  check(codexErrors.length === 0, `异闻录流程不应有页面错误：${codexErrors.join(' | ')}`);
+  await codexContext.close();
+
+  // 手机端异闻录：390×844、触屏切换、三卷页签与法相卡片不得横向溢出。
+  const codexMobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+  const codexMobilePage = await codexMobileContext.newPage();
+  const codexMobileErrors = [];
+  codexMobilePage.on('pageerror', (error) => codexMobileErrors.push(`pageerror: ${error.message}`));
+  await codexMobilePage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(codexMobilePage);
+  await codexMobilePage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.state.realmLevel = 8;
+    c.state.evolutionPath = 'verdant';
+    c.state.evolutionSeenMask = 4095;
+    c.state.towerCleared = 10;
+    c.state.endlessBest = 26;
+    c.state.relicCodex = Array.from({ length: 48 }, (_, index) => ((index * 5) % 9));
+    c.state.codexClaimedMask = 0;
+    c.saveNow();
+    c.emitState('charges');
+  });
+  await codexMobilePage.waitForTimeout(220);
+  await codexMobilePage.locator('#journey-btn').tap();
+  await codexMobilePage.waitForSelector('#journey-panel:not([hidden])', { timeout: 1000 });
+  await codexMobilePage.locator('#journey-tab-codex').tap();
+  await codexMobilePage.waitForTimeout(280);
+  const codexMobileFit = await codexMobilePage.evaluate(() => {
+    const card = document.querySelector('.journey-card');
+    const box = card.getBoundingClientRect();
+    const view = document.getElementById('codex-view');
+    const tabs = [...document.querySelectorAll('.codex-tab')].map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent ?? '', left: r.left, right: r.right }; });
+    return {
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      left: box.left,
+      right: box.right,
+      top: box.top,
+      bottom: box.bottom,
+      scrollWidth: document.documentElement.scrollWidth,
+      viewOverflow: view.scrollWidth - view.clientWidth,
+      tabs,
+      evoCards: document.querySelectorAll('.codex-evo-card').length,
+      evoUnlocked: document.querySelectorAll('.codex-evo-card:not(.is-locked)').length,
+      title: document.getElementById('journey-title')?.textContent,
+    };
+  });
+  check(codexMobileFit.title === '异闻录' && codexMobileFit.evoCards === 12 && codexMobileFit.evoUnlocked === 12, '手机端点异闻录后应显示 12 张已点亮法相卡片');
+  check(codexMobileFit.scrollWidth <= 390 && codexMobileFit.viewOverflow <= 1 && codexMobileFit.left >= 0 && codexMobileFit.right <= 390, '手机异闻录面板、页签与法相卡片不得横向溢出 390px 视口');
+  check(codexMobileFit.tabs.length === 3 && codexMobileFit.tabs.every((tab) => tab.left >= 0 && tab.right <= 390), '手机三卷页签应全部留在视口内');
+  await codexMobilePage.screenshot({ path: join(shots, 'm0-42-mobile-codex.png') });
+  await codexMobilePage.locator('.codex-tab[data-codex-tab="shadow"]').tap();
+  await codexMobilePage.waitForTimeout(200);
+  check(await codexMobilePage.locator('.codex-shadow-card').count() === 18, '手机祟影异闻应显示 18 条记录');
+  await codexMobilePage.locator('.codex-tab[data-codex-tab="relic"]').tap();
+  await codexMobilePage.waitForTimeout(200);
+  check(await codexMobilePage.locator('.codex-relic-card').count() === 48, '手机遗物图录应显示 48 格');
+  await codexMobilePage.locator('.codex-tab[data-codex-tab="evolution"]').tap();
+  await codexMobilePage.waitForTimeout(180);
+  await codexMobilePage.locator('.codex-evo-card:not(.is-locked)').first().tap();
+  await codexMobilePage.waitForTimeout(240);
+  check(await codexMobilePage.locator('#codex-lightbox').isVisible() && await codexMobilePage.evaluate(() => document.documentElement.scrollWidth <= 390), '手机点击已点亮法相应打开大图且不产生横向溢出');
+  await codexMobilePage.locator('#codex-lightbox-close').tap();
+  await codexMobilePage.waitForTimeout(140);
+  check(await codexMobilePage.locator('#codex-lightbox').isHidden(), '手机点 × 应关闭法相大图');
+  check(codexMobileErrors.length === 0, `手机异闻录流程不应有页面错误：${codexMobileErrors.join(' | ')}`);
+  await codexMobileContext.close();
+  const codexTest = {
+    tabs: 3,
+    evolution: 12,
+    shadow: 18,
+    relic: 48,
+    relicDiscoveredByDrop: codexRelicDiscoveredByDrop,
+    evolutionSeenByStage: true,
+    lightboxOpened: true,
+    claimedMask: codexAfterClaims.state.codexClaimedMask,
+    rewardEssence: codexAfterClaims.state.essence - codexEssenceBeforeClaims,
+    reloadPersisted: true,
+    mobileFit: codexMobileFit.scrollWidth <= 390 && codexMobileFit.viewOverflow <= 1,
+    mobileTabs: 3,
+  };
+
   // v2 → v6：旧存档缺 tempers、器纹与属性，读入补默认并写回 v6，不丢进度。
   const migrationContext = await browser.newContext({
     viewport: { width: 1280, height: 720 },
@@ -2595,6 +2832,7 @@ try {
           modelKeys: [verdantStage1Visual.model, lunarStage2.model, lunarStage3.model, lunarStage4.model, crimsonStage4.model, verdantStage4.model, reloadedVisual.model],
           reloadPersisted: true,
         },
+        codexTest,
         trialEssenceGain: afterTrialReload.state.essence - beforeTrial.state.essence,
         towerClearedAfterReload: afterTrialReload.state.towerCleared,
         rootProbabilityTitle: rootTitle,
@@ -2642,6 +2880,11 @@ try {
           'm0-35-hero-crimson.png',
           'm0-36-hero-lunar.png',
           'm0-37-mobile-evolution.png',
+          'm0-38-codex-evolution.png',
+          'm0-39-codex-shadow.png',
+          'm0-40-codex-relic.png',
+          'm0-41-codex-lightbox.png',
+          'm0-42-mobile-codex.png',
         ],
       },
       null,

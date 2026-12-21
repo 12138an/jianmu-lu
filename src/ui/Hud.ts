@@ -13,12 +13,28 @@ import type {
   StateSyncPayload,
   TrialStartedPayload,
 } from '../controller';
+import evoVerdant1Url from '../assets/heroes/evolution_verdant_1.webp';
+import evoVerdant2Url from '../assets/heroes/evolution_verdant_2.webp';
+import evoVerdant3Url from '../assets/heroes/evolution_verdant_3.webp';
+import evoVerdant4Url from '../assets/heroes/evolution_verdant_4.webp';
+import evoCrimson1Url from '../assets/heroes/evolution_crimson_1.webp';
+import evoCrimson2Url from '../assets/heroes/evolution_crimson_2.webp';
+import evoCrimson3Url from '../assets/heroes/evolution_crimson_3.webp';
+import evoCrimson4Url from '../assets/heroes/evolution_crimson_4.webp';
+import evoLunar1Url from '../assets/heroes/evolution_lunar_1.webp';
+import evoLunar2Url from '../assets/heroes/evolution_lunar_2.webp';
+import evoLunar3Url from '../assets/heroes/evolution_lunar_3.webp';
+import evoLunar4Url from '../assets/heroes/evolution_lunar_4.webp';
 import {
   BATTLE_STATS,
   CHARGE_EXCHANGE_AMOUNT,
   CHARGE_EXCHANGE_COST,
   CHOP_CHARGE_CAP,
   CHOP_CHARGE_INTERVAL_MS,
+  CODEX_AFFIX_ENTRIES,
+  CODEX_ENDLESS_ENTRIES,
+  CODEX_SECTIONS,
+  CODEX_TOWER_ENTRIES,
   DAILY_TASKS,
   DAILY_DEW_CHARGES,
   EVOLUTION_CHOICE_REALM,
@@ -32,6 +48,7 @@ import {
   RUNE_RESONANCE_LABELS,
   RUNE_RESONANCE_TIER_NAMES,
   RUNE_SCHOOL_NAMES,
+  RUNE_IDS,
   RUNES,
   QUALITIES,
   RING_NEED,
@@ -44,6 +61,12 @@ import {
   TRIAL_FLOORS,
   TRIAL_BOONS,
   characterAttributes,
+  codexSectionComplete,
+  codexSectionDiscovered,
+  codexSectionTotal,
+  codexAffixUnlocked,
+  codexEndlessUnlocked,
+  codexTowerUnlocked,
   dailyTaskProgress,
   dropChanceForRing,
   clampTemperLevel,
@@ -57,7 +80,9 @@ import {
   evolutionPerStageBonusSummary,
   evolutionStageForRealm,
   formatRatePercent,
+  isCodexSectionClaimed,
   isDailyTaskClaimed,
+  isEvolutionStageSeen,
   isJourneyAllClaimed,
   isJourneyGoalClaimed,
   isJourneyGoalComplete,
@@ -78,6 +103,7 @@ import {
   nextRuneResonanceAt,
   realmDefAt,
   realmStatBonus,
+  relicCodexBest,
   runeSummary,
   temperCost,
   trialBoonById,
@@ -87,8 +113,16 @@ import {
   type GameState,
   type Item,
   type BattleStatId,
+  type CodexSectionId,
+  type EvolutionPathId,
   type TrialEvent,
 } from '../rules';
+
+const EVOLUTION_CODEX_ART: Record<EvolutionPathId, readonly [string, string, string, string]> = {
+  verdant: [evoVerdant1Url, evoVerdant2Url, evoVerdant3Url, evoVerdant4Url],
+  crimson: [evoCrimson1Url, evoCrimson2Url, evoCrimson3Url, evoCrimson4Url],
+  lunar: [evoLunar1Url, evoLunar2Url, evoLunar3Url, evoLunar4Url],
+};
 
 interface PerfPayload {
   fps: number;
@@ -256,6 +290,15 @@ export class Hud {
   private readonly journeyTotal2El: HTMLElement;
   private readonly journeyClaimedEl: HTMLElement;
   private readonly journeyProgressFillEl: HTMLElement;
+  private readonly journeySealEl: HTMLElement;
+  private readonly journeyKickerEl: HTMLElement;
+  private readonly journeyTitleEl: HTMLElement;
+  private readonly journeyGoalsViewEl: HTMLElement;
+  private readonly codexViewEl: HTMLElement;
+  private readonly codexLightboxEl: HTMLElement;
+  private readonly codexLightboxImgEl: HTMLImageElement;
+  private readonly codexLightboxTitleEl: HTMLElement;
+  private readonly codexLightboxDescEl: HTMLElement;
   private readonly evolutionBtnEl: HTMLButtonElement;
   private readonly evolutionBadgeEl: HTMLElement;
   private readonly evolutionPanelEl: HTMLElement;
@@ -268,6 +311,8 @@ export class Hud {
   private revealTimer = 0;
   private selectedSlot: number | null = null;
   private selectedStashIndex: number | null = null;
+  private activeJourneyView: 'goals' | 'codex' = 'goals';
+  private activeCodexSection: CodexSectionId = 'evolution';
   private currentState: GameState | null = null;
   private activeTrial: TrialStartedPayload | null = null;
   private trialTimer = 0;
@@ -319,6 +364,15 @@ export class Hud {
     this.journeyTotal2El = byId('journey-total-2');
     this.journeyClaimedEl = byId('journey-claimed');
     this.journeyProgressFillEl = byId('journey-progress-fill');
+    this.journeySealEl = byId('journey-seal');
+    this.journeyKickerEl = byId('journey-kicker');
+    this.journeyTitleEl = byId('journey-title');
+    this.journeyGoalsViewEl = byId('journey-goals-view');
+    this.codexViewEl = byId('codex-view');
+    this.codexLightboxEl = byId('codex-lightbox');
+    this.codexLightboxImgEl = byId<HTMLImageElement>('codex-lightbox-img');
+    this.codexLightboxTitleEl = byId('codex-lightbox-title');
+    this.codexLightboxDescEl = byId('codex-lightbox-desc');
     this.evolutionBtnEl = byId<HTMLButtonElement>('evolution-btn');
     this.evolutionBadgeEl = byId('evolution-badge');
     this.evolutionPanelEl = byId('evolution-panel');
@@ -506,6 +560,21 @@ export class Hud {
       if (!Number.isInteger(goalIndex)) return;
       audio.unlock();
       bus.emit(EVENTS.uiClaimJourneyGoal, goalIndex);
+    });
+    byId('journey-tab-goals').addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.setJourneyView('goals');
+    });
+    byId('journey-tab-codex').addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.setJourneyView('codex');
+    });
+    this.codexViewEl.addEventListener('click', this.onCodexViewClick);
+    byId('codex-lightbox-close').addEventListener('click', () => this.closeCodexLightbox());
+    this.codexLightboxEl.addEventListener('click', (event) => {
+      if (event.target === this.codexLightboxEl) this.closeCodexLightbox();
     });
     this.evolutionBtnEl.addEventListener('click', () => {
       audio.unlock();
@@ -793,6 +862,11 @@ export class Hud {
   };
 
   private onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.codexLightboxEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeCodexLightbox();
+      return;
+    }
     if (!this.guidePanelEl.hidden) {
       if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
       if (event.key === 'Escape') this.closeGuidePanel();
@@ -1017,14 +1091,391 @@ export class Hud {
     this.closeStashPanel();
     this.closeGuidePanel();
     this.closeEvolutionPanel();
+    this.activeJourneyView = 'goals';
+    this.closeCodexLightbox();
     this.renderJourneyPanel();
+    this.syncJourneyViewChrome();
     this.journeyPanelEl.hidden = false;
   }
 
   private closeJourneyPanel(): void {
     if (this.journeyPanelEl.hidden) return;
+    this.closeCodexLightbox();
     this.journeyPanelEl.hidden = true;
     this.releaseFocus();
+  }
+
+  private syncJourneyViewChrome(): void {
+    const codex = this.activeJourneyView === 'codex';
+    this.journeySealEl.textContent = codex ? '录' : '记';
+    this.journeyKickerEl.textContent = codex ? '建木异闻 · 万物有录' : '建木行记 · 走过必留痕';
+    this.journeyTitleEl.textContent = codex ? '异闻录' : '行记';
+    this.journeyGoalsViewEl.hidden = codex;
+    this.codexViewEl.hidden = !codex;
+    const goalsTab = byId<HTMLButtonElement>('journey-tab-goals');
+    const codexTab = byId<HTMLButtonElement>('journey-tab-codex');
+    goalsTab.classList.toggle('is-active', !codex);
+    codexTab.classList.toggle('is-active', codex);
+    goalsTab.setAttribute('aria-selected', String(!codex));
+    codexTab.setAttribute('aria-selected', String(codex));
+  }
+
+  private setJourneyView(view: 'goals' | 'codex'): void {
+    this.closeCodexLightbox();
+    this.activeJourneyView = view;
+    this.syncJourneyViewChrome();
+    if (view === 'codex') this.renderCodexView();
+    else this.renderJourneyPanel();
+  }
+
+  private closeCodexLightbox(): void {
+    if (this.codexLightboxEl.hidden) return;
+    this.codexLightboxEl.hidden = true;
+    this.codexLightboxImgEl.removeAttribute('src');
+  }
+
+  private openCodexLightbox(pathId: EvolutionPathId, stage: number): void {
+    const def = evolutionPathById(pathId);
+    const art = EVOLUTION_CODEX_ART[pathId]?.[Math.max(0, Math.min(3, stage - 1))];
+    if (!def || !art) return;
+    const safeStage = Math.max(1, Math.min(4, Math.trunc(stage)));
+    const boonName = trialBoonById(def.boonId)?.name ?? '吉签';
+    this.codexLightboxImgEl.src = art;
+    this.codexLightboxImgEl.alt = `${def.name} · ${def.stageTitles[safeStage - 1]}`;
+    this.codexLightboxTitleEl.textContent = `${def.name} · ${def.stageTitles[safeStage - 1]}（${safeStage} 阶）`;
+    this.codexLightboxDescEl.textContent = `${def.visuals[safeStage - 1]} · 当前被动：${evolutionBonusSummary(def.id, safeStage)} · 每趟祟试开局${boonName}×${safeStage}`;
+    this.codexLightboxEl.hidden = false;
+  }
+
+  private onCodexViewClick = (event: MouseEvent): void => {
+    if (!(event.target instanceof Element)) return;
+    const tab = event.target.closest<HTMLButtonElement>('button.codex-tab');
+    if (tab?.dataset.codexTab) {
+      if (CODEX_SECTIONS.some((section) => section.id === tab.dataset.codexTab)) {
+        audio.unlock();
+        this.tap();
+        this.activeCodexSection = tab.dataset.codexTab as CodexSectionId;
+        this.renderCodexView();
+      }
+      return;
+    }
+    const claim = event.target.closest<HTMLButtonElement>('button.codex-claim');
+    if (claim) {
+      if (claim.disabled || !claim.dataset.codexClaim) return;
+      audio.unlock();
+      bus.emit(EVENTS.uiClaimCodexSection, claim.dataset.codexClaim);
+      return;
+    }
+    const evo = event.target.closest<HTMLButtonElement>('button.codex-evo-card');
+    if (evo) {
+      if (evo.disabled || !evo.dataset.path) return;
+      const stage = Number(evo.dataset.stage);
+      if (!Number.isInteger(stage)) return;
+      audio.unlock();
+      this.tap();
+      this.openCodexLightbox(evo.dataset.path as EvolutionPathId, stage);
+    }
+  };
+
+  private appendCodexGroupHead(container: HTMLElement, title: string, subtitle: string, found: number, total: number): void {
+    const head = document.createElement('div');
+    head.className = 'codex-subhead';
+    const titleEl = document.createElement('h3');
+    titleEl.className = 'codex-subtitle';
+    titleEl.textContent = title;
+    const subtitleEl = document.createElement('span');
+    subtitleEl.className = 'codex-subtitle-note';
+    subtitleEl.textContent = subtitle;
+    const count = document.createElement('span');
+    count.className = 'codex-subcount';
+    count.textContent = `${found} / ${total}`;
+    head.append(titleEl, subtitleEl, count);
+    container.append(head);
+  }
+
+  private renderEvolutionCodex(state: GameState, container: HTMLElement): void {
+    for (const def of EVOLUTION_PATHS) {
+      const group = document.createElement('section');
+      group.className = 'codex-evo-group';
+      group.dataset.path = def.id;
+      group.style.setProperty('--evo', def.color);
+      group.style.setProperty('--evo-accent', def.accent);
+      group.style.setProperty('--evo-deep', def.deep);
+      let found = 0;
+      for (let stage = 1; stage <= 4; stage += 1) {
+        if (isEvolutionStageSeen(state.evolutionSeenMask, def.id, stage)) found += 1;
+      }
+      this.appendCodexGroupHead(group, `${def.name} · ${def.title}`, def.tagline, found, 4);
+      const grid = document.createElement('div');
+      grid.className = 'codex-evo-grid';
+      for (let stage = 1; stage <= 4; stage += 1) {
+        const unlocked = isEvolutionStageSeen(state.evolutionSeenMask, def.id, stage);
+        const currentStage = state.evolutionPath === def.id && evolutionStageForRealm(state.realmLevel) === stage;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `codex-evo-card${unlocked ? '' : ' is-locked'}${currentStage ? ' is-current' : ''}`;
+        card.dataset.path = def.id;
+        card.dataset.stage = String(stage);
+        card.disabled = !unlocked;
+        const frame = document.createElement('span');
+        frame.className = 'codex-evo-frame';
+        const art = document.createElement('img');
+        art.className = 'codex-evo-art';
+        art.src = EVOLUTION_CODEX_ART[def.id][stage - 1];
+        art.alt = unlocked ? `${def.name} · ${def.stageTitles[stage - 1]}` : '';
+        art.loading = 'lazy';
+        art.draggable = false;
+        frame.append(art);
+        const stageTag = document.createElement('span');
+        stageTag.className = 'codex-evo-stage';
+        stageTag.textContent = unlocked ? `${stage} 阶 · ${def.stageTitles[stage - 1]}` : `${stage} 阶 · 未现`;
+        const name = document.createElement('b');
+        name.className = 'codex-evo-name';
+        name.textContent = unlocked ? def.visuals[stage - 1] : '继续渡劫或转修以点亮';
+        card.append(frame, stageTag, name);
+        grid.append(card);
+      }
+      group.append(grid);
+      container.append(group);
+    }
+  }
+
+  private renderShadowCodex(state: GameState, container: HTMLElement): void {
+    const towerGroup = document.createElement('section');
+    towerGroup.className = 'codex-shadow-group';
+    const towerFound = CODEX_TOWER_ENTRIES.filter((entry) => codexTowerUnlocked(state, entry)).length;
+    this.appendCodexGroupHead(towerGroup, '镇祟塔 · 十道旧影', '首通后留档', towerFound, CODEX_TOWER_ENTRIES.length);
+    const towerGrid = document.createElement('div');
+    towerGrid.className = 'codex-shadow-grid';
+    for (const entry of CODEX_TOWER_ENTRIES) {
+      const unlocked = codexTowerUnlocked(state, entry);
+      const card = document.createElement('article');
+      card.className = `codex-shadow-card${unlocked ? '' : ' is-locked'}`;
+      card.style.setProperty('--ink', entry.color);
+      const seal = document.createElement('span');
+      seal.className = 'codex-shadow-seal';
+      seal.textContent = unlocked ? entry.glyph : '？';
+      const info = document.createElement('div');
+      info.className = 'codex-shadow-info';
+      const topline = document.createElement('div');
+      topline.className = 'codex-shadow-topline';
+      const name = document.createElement('b');
+      name.className = 'codex-shadow-name';
+      name.textContent = unlocked ? entry.name : `第 ${entry.floor} 层 · 未遇`;
+      const status = document.createElement('span');
+      status.className = 'codex-status';
+      status.textContent = unlocked ? `第 ${entry.floor} 层 · 已录` : '未录';
+      topline.append(name, status);
+      const title = document.createElement('div');
+      title.className = 'codex-shadow-title';
+      title.textContent = unlocked ? entry.title : '击败这一层的祟影后点亮异闻。';
+      const lore = document.createElement('p');
+      lore.className = 'codex-lore';
+      lore.textContent = unlocked ? entry.lore : '祟影尚未退去，它的故事还藏在雾里。';
+      info.append(topline, title, lore);
+      card.append(seal, info);
+      towerGrid.append(card);
+    }
+    towerGroup.append(towerGrid);
+    container.append(towerGroup);
+
+    const affixGroup = document.createElement('section');
+    affixGroup.className = 'codex-shadow-group';
+    const affixFound = CODEX_AFFIX_ENTRIES.filter((entry) => codexAffixUnlocked(state, entry)).length;
+    this.appendCodexGroupHead(affixGroup, '祟厄 · 四种旧厄', '无尽祟途每五层轮换', affixFound, CODEX_AFFIX_ENTRIES.length);
+    const affixGrid = document.createElement('div');
+    affixGrid.className = 'codex-shadow-grid';
+    for (const entry of CODEX_AFFIX_ENTRIES) {
+      const unlocked = codexAffixUnlocked(state, entry);
+      const card = document.createElement('article');
+      card.className = `codex-shadow-card codex-affix-card${unlocked ? '' : ' is-locked'}`;
+      const seal = document.createElement('span');
+      seal.className = 'codex-shadow-seal codex-affix-seal';
+      seal.textContent = unlocked ? entry.affix.glyph : '？';
+      const info = document.createElement('div');
+      info.className = 'codex-shadow-info';
+      const topline = document.createElement('div');
+      topline.className = 'codex-shadow-topline';
+      const name = document.createElement('b');
+      name.className = 'codex-shadow-name';
+      name.textContent = unlocked ? `祟厄 · ${entry.affix.name}` : `祟厄 · 未现`;
+      const status = document.createElement('span');
+      status.className = 'codex-status';
+      status.textContent = `第 ${entry.threshold} 层起`;
+      topline.append(name, status);
+      const title = document.createElement('div');
+      title.className = 'codex-shadow-title';
+      title.textContent = unlocked ? entry.affix.desc : `越过无尽第 ${entry.threshold} 层后点亮`;
+      const lore = document.createElement('p');
+      lore.className = 'codex-lore';
+      lore.textContent = unlocked ? entry.lore : '它的名字还在更深处的祟雾里。';
+      info.append(topline, title, lore);
+      card.append(seal, info);
+      affixGrid.append(card);
+    }
+    affixGroup.append(affixGrid);
+    container.append(affixGroup);
+
+    const endlessGroup = document.createElement('section');
+    endlessGroup.className = 'codex-shadow-group';
+    const endlessFound = CODEX_ENDLESS_ENTRIES.filter((entry) => codexEndlessUnlocked(state, entry)).length;
+    this.appendCodexGroupHead(endlessGroup, '无尽 · 四座里程碑', '首次越过对应层数', endlessFound, CODEX_ENDLESS_ENTRIES.length);
+    const endlessGrid = document.createElement('div');
+    endlessGrid.className = 'codex-shadow-grid';
+    for (const entry of CODEX_ENDLESS_ENTRIES) {
+      const unlocked = codexEndlessUnlocked(state, entry);
+      const card = document.createElement('article');
+      card.className = `codex-shadow-card codex-endless-card${unlocked ? '' : ' is-locked'}`;
+      const seal = document.createElement('span');
+      seal.className = 'codex-shadow-seal codex-endless-seal';
+      seal.textContent = unlocked ? '碑' : '？';
+      const info = document.createElement('div');
+      info.className = 'codex-shadow-info';
+      const topline = document.createElement('div');
+      topline.className = 'codex-shadow-topline';
+      const name = document.createElement('b');
+      name.className = 'codex-shadow-name';
+      name.textContent = unlocked ? entry.title : `无尽第 ${entry.threshold} 层`;
+      const status = document.createElement('span');
+      status.className = 'codex-status';
+      status.textContent = `最高 ${state.endlessBest} 层`;
+      topline.append(name, status);
+      const title = document.createElement('div');
+      title.className = 'codex-shadow-title';
+      title.textContent = unlocked ? `越过第 ${entry.threshold} 层` : '尚未越过的祟途碑';
+      const lore = document.createElement('p');
+      lore.className = 'codex-lore';
+      lore.textContent = unlocked ? entry.lore : `无尽最高层越过 ${entry.threshold} 后，这座碑会为你刻名。`;
+      info.append(topline, title, lore);
+      card.append(seal, info);
+      endlessGrid.append(card);
+    }
+    endlessGroup.append(endlessGrid);
+    container.append(endlessGroup);
+  }
+
+  private renderRelicCodex(state: GameState, container: HTMLElement): void {
+    const grid = document.createElement('div');
+    grid.className = 'codex-relic-grid';
+    SLOTS.forEach((slot, slotId) => {
+      for (const runeId of RUNE_IDS) {
+        const rune = RUNES.find((item) => item.id === runeId);
+        if (!rune) continue;
+        const best = relicCodexBest(state, slotId, runeId);
+        const unlocked = best >= 0;
+        const quality = unlocked ? QUALITIES[best] : undefined;
+        const card = document.createElement('div');
+        card.className = `codex-relic-card${unlocked ? '' : ' is-locked'}`;
+        card.dataset.slot = String(slotId);
+        card.dataset.rune = runeId;
+        if (quality) card.style.setProperty('--q', quality.color);
+        card.title = `${slot.label} × ${rune.name}：${unlocked && quality ? `最高见过 ${quality.name}品` : '第一次获得这种器位 × 器纹组合即点亮'}`;
+        const glyph = document.createElement('span');
+        glyph.className = 'codex-relic-glyph';
+        glyph.textContent = slot.glyph;
+        const info = document.createElement('div');
+        info.className = 'codex-relic-info';
+        const name = document.createElement('b');
+        name.className = 'codex-relic-name';
+        name.textContent = `${slot.label} · ${rune.name}`;
+        const qualityEl = document.createElement('span');
+        qualityEl.className = 'codex-relic-quality';
+        qualityEl.textContent = unlocked && quality ? `最高 ${quality.name}品` : '未识';
+        info.append(name, qualityEl);
+        card.append(glyph, info);
+        grid.append(card);
+      }
+    });
+    container.append(grid);
+  }
+
+  private renderCodexView(state: GameState | null = this.currentState): void {
+    if (!state) return;
+    this.codexViewEl.replaceChildren();
+    const inner = document.createElement('div');
+    inner.className = 'codex-inner';
+
+    const tabs = document.createElement('div');
+    tabs.className = 'codex-tabs';
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', '异闻录分卷');
+    for (const section of CODEX_SECTIONS) {
+      const found = codexSectionDiscovered(state, section.id);
+      const total = codexSectionTotal(section.id);
+      const active = section.id === this.activeCodexSection;
+      const sectionIndex = CODEX_SECTIONS.findIndex((item) => item.id === section.id);
+      const claimable = codexSectionComplete(state, section.id) && !isCodexSectionClaimed(state, sectionIndex);
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = `codex-tab${active ? ' is-active' : ''}${claimable ? ' is-ready' : ''}`;
+      tab.dataset.codexTab = section.id;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(active));
+      const tabTitle = document.createElement('b');
+      tabTitle.textContent = section.title;
+      const tabCount = document.createElement('span');
+      tabCount.textContent = `${found} / ${total}`;
+      tab.append(tabTitle, tabCount);
+      tabs.append(tab);
+    }
+    inner.append(tabs);
+
+    const sectionDef = CODEX_SECTIONS.find((item) => item.id === this.activeCodexSection) ?? CODEX_SECTIONS[0];
+    const sectionIndex = CODEX_SECTIONS.findIndex((item) => item.id === sectionDef.id);
+    const found = codexSectionDiscovered(state, sectionDef.id);
+    const total = codexSectionTotal(sectionDef.id);
+    const complete = found >= total;
+    const claimed = isCodexSectionClaimed(state, sectionIndex);
+    const lead = document.createElement('p');
+    lead.className = 'codex-lead';
+    lead.textContent = sectionDef.id === 'evolution'
+      ? '三条道途，四阶法相，共十二相。曾择定或到达过的法相会留在这本图录里；点击已点亮的大卡，可查看整身大图。'
+      : sectionDef.id === 'shadow'
+        ? '镇祟塔十道旧影，四种祟厄，加上无尽深处四座里程碑。击败或越过后自动留档，记下它们的名字与故事。'
+        : '十二器位 × 四器纹，共四十八种相遇。第一次见到某种组合便会点亮，并记下见过的最高品质。';
+    inner.append(lead);
+
+    const summary = document.createElement('div');
+    summary.className = 'codex-summary';
+    const progressLabel = document.createElement('span');
+    progressLabel.className = 'codex-progress-label';
+    const countStrong = document.createElement('b');
+    countStrong.textContent = String(found);
+    progressLabel.append('已录 ', countStrong, ` / ${total}`);
+    const progress = document.createElement('div');
+    progress.className = 'codex-progress';
+    progress.setAttribute('aria-hidden', 'true');
+    const fill = document.createElement('i');
+    fill.style.width = `${total > 0 ? Math.round((found / total) * 100) : 0}%`;
+    progress.append(fill);
+    const claimBtn = document.createElement('button');
+    claimBtn.type = 'button';
+    claimBtn.className = 'codex-claim';
+    claimBtn.dataset.codexClaim = sectionDef.id;
+    if (claimed) {
+      claimBtn.disabled = true;
+      claimBtn.textContent = '已领分卷奖励';
+    } else if (complete) {
+      claimBtn.disabled = false;
+      claimBtn.textContent = `领取分卷奖励 · 桃露 +${sectionDef.rewardCharges} · 灵髓 +${sectionDef.rewardEssence}`;
+    } else {
+      claimBtn.disabled = true;
+      claimBtn.textContent = '集齐后领取';
+    }
+    summary.append(progressLabel, progress, claimBtn);
+    inner.append(summary);
+
+    const body = document.createElement('div');
+    body.className = 'codex-body';
+    if (sectionDef.id === 'evolution') this.renderEvolutionCodex(state, body);
+    else if (sectionDef.id === 'shadow') this.renderShadowCodex(state, body);
+    else this.renderRelicCodex(state, body);
+    inner.append(body);
+    const foot = document.createElement('div');
+    foot.className = 'codex-foot';
+    foot.textContent = '异闻录永久留档；每个分卷的集齐奖励只可领取一次，已领取的异闻不会随日课或换装消失。';
+    inner.append(foot);
+    this.codexViewEl.append(inner);
   }
 
   private openEvolutionPanel(): void {
@@ -2284,7 +2735,10 @@ export class Hud {
     this.updateDailyBar(state);
     this.updateJourneyButton(state);
     this.updateEvolutionButton(state);
-    if (!this.journeyPanelEl.hidden) this.renderJourneyPanel(state);
+    if (!this.journeyPanelEl.hidden) {
+      this.renderJourneyPanel(state);
+      if (this.activeJourneyView === 'codex') this.renderCodexView(state);
+    }
     if (!this.evolutionPanelEl.hidden) this.renderEvolutionPanel(state);
     this.renderRealm(state);
     this.updateCoachTip(state);

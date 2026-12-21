@@ -1065,6 +1065,158 @@ export function applyEvolutionToTrialUnit(unit: TrialUnit, path: EvolutionPathId
   return { ...unit, title: `${def.name} · ${def.stageTitles[Math.max(0, stages - 1)]}`, stats };
 }
 
+/** 异闻录 / 图鉴：法相图录、祟影异闻、遗物图录。 */
+export type CodexSectionId = 'evolution' | 'shadow' | 'relic';
+export interface CodexSectionDef {
+  id: CodexSectionId;
+  title: string;
+  subtitle: string;
+  rewardCharges: number;
+  rewardEssence: number;
+}
+export const CODEX_SECTIONS: readonly CodexSectionDef[] = [
+  { id: 'evolution', title: '法相图录', subtitle: '三途四阶 · 十二法相', rewardCharges: 3, rewardEssence: 60 },
+  { id: 'shadow', title: '祟影异闻', subtitle: '塔中旧影 · 祟厄与无尽碑', rewardCharges: 4, rewardEssence: 120 },
+  { id: 'relic', title: '遗物图录', subtitle: '十二器 × 四器纹', rewardCharges: 5, rewardEssence: 160 },
+];
+
+export interface CodexTowerEntry {
+  id: string;
+  floor: number;
+  name: string;
+  title: string;
+  glyph: string;
+  color: string;
+  lore: string;
+}
+const CODEX_TOWER_LORE = [
+  '塔根石缝里的第一缕祟气，专偷新芽。被它啃过的叶子，来年会在同一处多生一支。',
+  '它衔走的不只是旧铜环，还有失主一小段舍不得的念想。',
+  '披着百年青苔守阶。它不认人，只认走过石阶的脚步是否稳当。',
+  '借半盏塔灯照出人的影子，再悄悄把影子里的勇气换走。',
+  '旧炉灰里没熄透的一点火性，日久成了祟。每一步都带着铁锈与火星。',
+  '它没有脸，却爱披着来人的模样。只是那件披风，总是比人先到一步。',
+  '夜里听不见它扇翅，只听见风被抄了近路。',
+  '蹲在塔影最深的地方，把月色一口口含进腹中。',
+  '塔顶旧影，照着每个挑战者心里最怕输掉的东西变形。',
+  '盘踞塔顶的万祟之主。它败了，王座上的旧祟仍未散尽——塔外还有更深的路。',
+] as const;
+export const CODEX_TOWER_ENTRIES: readonly CodexTowerEntry[] = TRIAL_FLOORS.map((floor, index) => ({
+  id: `tower-${index + 1}`,
+  floor: index + 1,
+  name: floor.enemy.name,
+  title: floor.enemy.title,
+  glyph: floor.enemy.glyph,
+  color: floor.enemy.color,
+  lore: CODEX_TOWER_LORE[index] ?? floor.hint,
+}));
+
+const CODEX_AFFIX_LORE: Record<EndlessAffixId, string> = {
+  frenzy: '祟气烧红了眼，连风都带着刀锋。它只想在你喘息之前，先把你的名字吞掉。',
+  bulwark: '祟气凝成旧甲，越厚的墙越藏得住疼痛。它等着你自己先累。',
+  gale: '它不挡你的招，只比你早半息。风过之后，你才听见自己的衣角在响。',
+  leech: '伤口不深，被抽走的缘分却很难补回来。它靠吞掉别人的余温活着。',
+};
+export interface CodexAffixEntry {
+  id: string;
+  affix: EndlessAffixDef;
+  threshold: number;
+  lore: string;
+}
+export const CODEX_AFFIX_ENTRIES: readonly CodexAffixEntry[] = ENDLESS_AFFIXES.map((affix, index) => ({
+  id: `affix-${affix.id}`,
+  affix,
+  threshold: ENDLESS_START_FLOOR + index * 5,
+  lore: CODEX_AFFIX_LORE[affix.id],
+}));
+
+export interface CodexEndlessEntry {
+  id: string;
+  threshold: number;
+  title: string;
+  lore: string;
+}
+export const CODEX_ENDLESS_ENTRIES: readonly CodexEndlessEntry[] = [
+  { id: 'endless-11', threshold: 11, title: '初入无尽', lore: '第一次越过第 11 层。镇祟塔外的祟途，在你脚下缓缓展开。' },
+  { id: 'endless-16', threshold: 16, title: '坚壁之碑', lore: '越过第 16 层。坚壁的祟厄挡不住你，碎成身后一地旧甲。' },
+  { id: 'endless-21', threshold: 21, title: '疾风之碑', lore: '越过第 21 层。流火与疾风都追不上你的影子。' },
+  { id: 'endless-26', threshold: 26, title: '蚀血之碑', lore: '越过第 26 层。蚀血的旧祟也未能留下你的一滴血。' },
+];
+
+export const EVOLUTION_SEEN_MASK_MAX = (1 << (EVOLUTION_PATHS.length * 4)) - 1;
+export const RELIC_CODEX_SIZE = SLOTS.length * RUNE_IDS.length;
+export function evolutionStageSeenBit(pathId: string, stage: number): number {
+  const pathIndex = EVOLUTION_PATHS.findIndex((path) => path.id === pathId);
+  if (pathIndex < 0) return -1;
+  return pathIndex * 4 + Math.min(4, Math.max(1, Math.trunc(stage))) - 1;
+}
+export function isEvolutionStageSeen(mask: number, pathId: string, stage: number): boolean {
+  const bit = evolutionStageSeenBit(pathId, stage);
+  return bit >= 0 && (mask & (1 << bit)) !== 0;
+}
+/** 选到一条道途的第 N 阶时，图鉴同时点亮该道途 1..N 阶（从高阶转修也能看到整条链）。 */
+export function markEvolutionStagesSeen(mask: number, pathId: string, stage: number): number {
+  const pathIndex = EVOLUTION_PATHS.findIndex((path) => path.id === pathId);
+  if (pathIndex < 0) return mask;
+  let next = mask;
+  const maxStage = Math.min(4, Math.max(0, Math.trunc(stage)));
+  for (let current = 1; current <= maxStage; current += 1) next |= 1 << (pathIndex * 4 + current - 1);
+  return next;
+}
+export function relicCodexIndex(slotId: number, rune: RuneId): number {
+  const runeIndex = RUNE_IDS.indexOf(rune);
+  if (slotId < 0 || slotId >= SLOTS.length || runeIndex < 0) return -1;
+  return slotId * RUNE_IDS.length + runeIndex;
+}
+export function relicCodexBest(state: GameState, slotId: number, rune: RuneId): number {
+  const index = relicCodexIndex(slotId, rune);
+  return index >= 0 ? state.relicCodex[index] ?? -1 : -1;
+}
+export function codexTowerUnlocked(state: GameState, entry: CodexTowerEntry): boolean {
+  return state.towerCleared >= entry.floor;
+}
+export function codexAffixUnlocked(state: GameState, entry: CodexAffixEntry): boolean {
+  return state.endlessBest >= entry.threshold;
+}
+export function codexEndlessUnlocked(state: GameState, entry: CodexEndlessEntry): boolean {
+  return state.endlessBest >= entry.threshold;
+}
+export function codexSectionTotal(sectionId: CodexSectionId): number {
+  if (sectionId === 'evolution') return EVOLUTION_PATHS.length * 4;
+  if (sectionId === 'shadow') return CODEX_TOWER_ENTRIES.length + CODEX_AFFIX_ENTRIES.length + CODEX_ENDLESS_ENTRIES.length;
+  return RELIC_CODEX_SIZE;
+}
+export function codexSectionDiscovered(state: GameState, sectionId: CodexSectionId): number {
+  if (sectionId === 'evolution') {
+    let count = 0;
+    for (const path of EVOLUTION_PATHS) {
+      for (let stage = 1; stage <= 4; stage += 1) {
+        if (isEvolutionStageSeen(state.evolutionSeenMask, path.id, stage)) count += 1;
+      }
+    }
+    return count;
+  }
+  if (sectionId === 'shadow') {
+    return CODEX_TOWER_ENTRIES.filter((entry) => codexTowerUnlocked(state, entry)).length
+      + CODEX_AFFIX_ENTRIES.filter((entry) => codexAffixUnlocked(state, entry)).length
+      + CODEX_ENDLESS_ENTRIES.filter((entry) => codexEndlessUnlocked(state, entry)).length;
+  }
+  return state.relicCodex.filter((quality) => quality >= 0).length;
+}
+export function codexSectionComplete(state: GameState, sectionId: CodexSectionId): boolean {
+  return codexSectionDiscovered(state, sectionId) >= codexSectionTotal(sectionId);
+}
+export function isCodexSectionClaimed(state: GameState, sectionIndex: number): boolean {
+  return (state.codexClaimedMask & (1 << sectionIndex)) !== 0;
+}
+export function codexClaimableSectionCount(state: GameState): number {
+  let count = 0;
+  CODEX_SECTIONS.forEach((section, index) => {
+    if (!isCodexSectionClaimed(state, index) && codexSectionComplete(state, section.id)) count += 1;
+  });
+  return count;
+}
+
 export function playerTrialUnit(
   equipped: readonly (Item | null)[],
   tempers: readonly number[],
@@ -1319,6 +1471,12 @@ export interface GameState {
   realmLevel: number;
   /** 境界法相道途；结丹境前为 null，择定后随境界自动觉醒更高阶法相。 */
   evolutionPath: EvolutionPathId | null;
+  /** 法相图录已点亮的道途阶段位掩码（3 途 × 4 阶 = 12 位）；选到高阶时整条链点亮。 */
+  evolutionSeenMask: number;
+  /** 遗物图录：十二器位 × 四器纹共 48 格，记录每格见过的最高品质（-1 未识）。 */
+  relicCodex: number[];
+  /** 异闻录三个分卷的领取位掩码（法相图录 / 祟影异闻 / 遗物图录）。 */
+  codexClaimedMask: number;
   /** 当前境界已积累的修为（封顶在当前境界的 requiredCultivation）。 */
   cultivation: number;
   /** 剩余砍树次数（桃露）；每次砍树消耗 1。 */
@@ -1496,6 +1654,9 @@ export function createInitialState(): GameState {
     rootLevel: 1,
     realmLevel: 0,
     evolutionPath: null,
+    evolutionSeenMask: 0,
+    relicCodex: Array.from({ length: RELIC_CODEX_SIZE }, () => -1),
+    codexClaimedMask: 0,
     cultivation: 0,
     chopCharges: CHOP_CHARGE_INITIAL,
     chopChargeAt: Date.now(),
@@ -1850,6 +2011,10 @@ function parseSave(raw: unknown): GameState | null {
     .filter((item): item is Item => item !== null)
     .slice(0, STASH_CAPACITY);
   const rawPresets = Array.isArray(raw.gearPresets) ? raw.gearPresets : [];
+  const rawRelicCodex = Array.isArray(raw.relicCodex) ? raw.relicCodex : [];
+  const relicCodex = Array.from({ length: RELIC_CODEX_SIZE }, (_, index) =>
+    clampInt(rawRelicCodex[index], -1, QUALITIES.length - 1, -1),
+  );
   const gearPresets: (GearPresetSnapshot | null)[] = Array.from({ length: GEAR_PRESET_COUNT }, (_, index) => {
     const preset = rawPresets[index];
     if (!isRecord(preset) || !Array.isArray(preset.equipped)) return null;
@@ -1877,6 +2042,9 @@ function parseSave(raw: unknown): GameState | null {
     evolutionPath: raw.evolutionPath === 'verdant' || raw.evolutionPath === 'crimson' || raw.evolutionPath === 'lunar'
       ? raw.evolutionPath
       : null,
+    evolutionSeenMask: clampInt(raw.evolutionSeenMask, 0, EVOLUTION_SEEN_MASK_MAX, 0),
+    relicCodex,
+    codexClaimedMask: clampInt(raw.codexClaimedMask, 0, (1 << CODEX_SECTIONS.length) - 1, 0),
     cultivation,
     // 旧存档没有桃露字段：第一次升级到本版时补满 30 次；已领晨露日期默认未领。
     chopCharges: typeof raw.chopCharges === 'number'
