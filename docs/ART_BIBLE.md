@@ -304,6 +304,6 @@
 ### 整身模型替换增补（v0.3.0 后续，2026-12-21）
 
 - 用户认为上轮叠层变化不够大，要求「直接把整个模型换掉，参考精灵进化」。故采用 3 道途 ×4阶 = 12 张独立整身透明立绘，彻底替换法相的原猿妖本体：青木（新芽枝角小猿→绿翼青年木灵→神木枝冠碧叶大翼圣卫→金绿神袍金叶神环建木神君）、赤霄（赤角丹火少年→焰角金冠赤焰双翼战士→焰冠流火大翼大将→大日金焰神甲火神）、玄月（新月发冠靛蓝星袍少年→银月玄冠星羽双翼长剑剑士→月环玄冠星羽法杖圣使→满月星河银蓝神袍星神）。
-- 母图用 AI Horde Z-Image-Turbo（seed 4150136267，768×1024，steps8，cfg1，k_euler）按各阶独立提示词生成：`art_src/hero-evolution-v1/generate_evolution_horde.mjs`（12 PNG）与 contact-raw.jpg；`process_evolution_art.py` 去暖纸底、bbox裁切、10px安全边、最长边900，产出 `src/assets/heroes/evolution_{path}_{1..4}.png`；contact-cutout.jpg 审图。风格仍粗墨线、淡彩国风、有手绘明暗，非赛璐璐硬边；不借原作素材。
+- 母图用 AI Horde Z-Image-Turbo（seed 4150136267，768×1024，steps8，cfg1，k_euler）按各阶独立提示词生成：`art_src/hero-evolution-v1/generate_evolution_horde.mjs`（12 PNG）与 contact-raw.jpg；`process_evolution_art.py` 去暖纸底、bbox裁切、10px安全边、最长边900，产出 PNG 母版 `art_src/hero-evolution-v1/processed-png/evolution_{path}_{1..4}.png`，再编码透明 WebP quality90 到 `src/assets/heroes/evolution_{path}_{1..4}.webp`（12 张合计约1.3MB）；contact-cutout.jpg 审图。风格仍粗墨线、淡彩国风、有手绘明暗，非赛璐璐硬边；不借原作素材。
 - 游戏内 ChopScene 改为 `hero.setTexture(`evo-<path>-<stage>`)` 等比缩放（高限368/398/426/456，宽限320/370/410/440），较宽阶段略左移；heroAura 只保留道途色柔光呼吸；原 Base 猿妖（引气、筑基金环、结丹未择道）仍用 `char_hero_ink.png`。头像印字木/焰/月、道途色框、hero-line阶段名与转修/突破光柱粒子保留。
 - 视觉验收重截 m0-32-evolution-panel.png、m0-33-hero-verdant-stage1.png、m0-34-hero-verdant.png、m0-35-hero-crimson.png、m0-36-hero-lunar.png、m0-37-mobile-evolution.png。

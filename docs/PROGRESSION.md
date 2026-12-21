@@ -493,9 +493,9 @@
 
 - 用户反馈：法相叠加层变化不够大，「直接把整个模型换掉，参考精灵进化」。于是弃用原立绘叠头冠/翼，改为三条道途 × 四阶的 12 张整身透明立绘。
 - 母图生成：AI Horde Z-Image-Turbo（seed4150136267，768×1024，steps8，cfg1，k_euler，暖纸底，粗黑墨线国风，不要把赛璐璐当风格），每路每阶独立提示词；生成脚本 `art_src/hero-evolution-v1/generate_evolution_horde.mjs`，三路文件名 verdant-1..4/crimson-1..4/lunar-1..4.png；raw contact 见 contact-raw.jpg。
-- 本地处理：`process_evolution_art.py` 泛洪去暖色背景、alpha bbox 裁切、10px 安全边、最长边900，落盘 `src/assets/heroes/evolution_{path}_{1..4}.png`（12 张，总约8.6MB）。contact-cutout.jpg 为深青底审图。
+- 本地处理：`process_evolution_art.py` 泛洪去暖色背景、alpha bbox 裁切、10px 安全边、最长边900，落盘 PNG 母版 `art_src/hero-evolution-v1/processed-png/`，并编码透明 WebP quality90 到 `src/assets/heroes/evolution_{path}_{1..4}.webp`（12 张，总约1.3MB）。contact-cutout.jpg 为深青底审图。
 - 造型进化：青木小猿→绿翼青年→神木圣卫→建木神君；赤霄赤角少年→赤翼战士→流火大将→大日火神；玄月新月初修→白蓝剑士→星羽法杖使→归月星神。每阶是不同体型/服装/头饰/兵器/翼环结构的全新模型，不是同模型换色。
-- 接入：ChopScene imports 12 URL、preload `evo-<path>-<stage>`；updateHeroAppearance → applyEvolutionHeroModel `hero.setTexture`，按 stage 的 height/width limits 等比缩放并轻微左移；筑基/未择道仍用 inkHero+金环道基；删除旧的 drawEvolvedHero/叠层 helper 与 evolutionFeatherCount，保留 heroAura 呼吸道途光和 evolutionChanged/Breakthrough 光柱粒子；新增 public evolutionModelKey 供 smoke 验证真实纹理；模型 key 存 `evo-<path>-<stage>`。
+- 接入：ChopScene imports 12 个 WebP URL、preload `evo-<path>-<stage>`；updateHeroAppearance → applyEvolutionHeroModel `hero.setTexture`，按 stage 的 height/width limits 等比缩放并轻微左移；筑基/未择道仍用 inkHero+金环道基；删除旧的 drawEvolvedHero/叠层 helper 与 evolutionFeatherCount，保留 heroAura 呼吸道途光和 evolutionChanged/Breakthrough 光柱粒子；新增 public evolutionModelKey 供 smoke 验证真实纹理；模型 key 存 `evo-<path>-<stage>`。
 - 测试：smoke evolutionTest 改为验证 `evolutionModelKey`/`hero.texture.key` 为 evo-verdant-1 / evo-lunar-2/3/4 / evo-crimson-4 / evo-verdant-4 并 reload 保留；summary modelKeys 数组；mobile 断言 crimson:1 → texture evo-crimson-1。旧 0→1 等流程不变。截图 m0-32..37 重生成（各阶均为新模型）。
 
 ---
