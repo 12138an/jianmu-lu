@@ -87,6 +87,23 @@ const config: Phaser.Types.Core.GameConfig = {
 
 const game = new Phaser.Game(config);
 
+// 启动页只负责尽快给出反馈：ChopScene 激活后淡出，避免长时间只有空画布。
+const bootSplash = document.getElementById('boot-splash');
+if (bootSplash) {
+  let splashClosing = false;
+  const closeBootSplash = (): void => {
+    if (splashClosing) return;
+    splashClosing = true;
+    bootSplash.classList.add('is-done');
+    window.setTimeout(() => { bootSplash.hidden = true; }, 300);
+  };
+  const splashWatch = window.setInterval(() => {
+    if (!game.scene.isActive('ChopScene')) return;
+    window.clearInterval(splashWatch);
+    closeBootSplash();
+  }, 60);
+}
+
 interface DebugApi {
   game: Phaser.Game;
   controller: GameController;

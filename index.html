@@ -6,8 +6,42 @@
     <meta name="theme-color" content="#171411" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>建木录 · M0</title>
+    <style>
+      #boot-splash {
+        position: fixed; inset: 0; z-index: 9998; display: grid; place-items: center;
+        background: radial-gradient(circle at 50% 40%, #1c3d32 0, #0b1e18 56%, #050c0a 100%);
+        color: #f3d89e; font-family: "KaiTi", "STKaiti", "Noto Serif CJK SC", serif; text-align: center;
+        transition: opacity 0.28s ease;
+      }
+      #boot-splash[hidden] { display: none; }
+      #boot-splash.is-done { opacity: 0; pointer-events: none; }
+      .boot-splash-card { padding: 20px; }
+      .boot-splash-seal {
+        display: flex; align-items: center; justify-content: center; width: 76px; height: 76px;
+        margin: 0 auto 18px; border: 2px solid #f1d392; border-radius: 15px;
+        background: linear-gradient(180deg, #f0d18e, #c5944a); color: #2a1a0a;
+        font-size: 46px; font-weight: 700; line-height: 1;
+        box-shadow: 0 0 0 6px rgba(226, 186, 108, 0.08), inset 0 1px 0 rgba(255, 250, 220, 0.5), 0 0 34px rgba(232, 192, 112, 0.16);
+      }
+      .boot-splash-title { margin-left: 12px; color: #ffe4a8; font-size: 42px; letter-spacing: 12px; line-height: 1.2; text-shadow: 0 0 24px rgba(236, 196, 115, 0.2); }
+      .boot-splash-sub { margin-top: 14px; color: #c1b18f; font-size: 16px; letter-spacing: 2px; }
+      .boot-splash-track { width: 232px; height: 5px; margin: 22px auto 0; overflow: hidden; border: 1px solid rgba(226, 189, 112, 0.28); border-radius: 999px; background: rgba(0, 0, 0, 0.34); }
+      .boot-splash-track i { display: block; width: 42%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #9dbd7e, #f2cb7e); animation: bootSplashSweep 1.3s ease-in-out infinite; }
+      .boot-splash-hint { margin-top: 16px; color: #7f8b77; font-size: 12px; letter-spacing: 0.6px; }
+      @keyframes bootSplashSweep { 0% { transform: translateX(-115%); } 100% { transform: translateX(245%); } }
+      @media (prefers-reduced-motion: reduce) { .boot-splash-track i { width: 60%; margin-left: 19%; animation: none; } #boot-splash { transition: none; } }
+    </style>
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-live="polite" aria-label="正在加载建木录">
+      <div class="boot-splash-card">
+        <div class="boot-splash-seal" aria-hidden="true">录</div>
+        <div class="boot-splash-title">建木录</div>
+        <div class="boot-splash-sub">正在唤醒建木，稍候片刻…</div>
+        <div class="boot-splash-track" aria-hidden="true"><i></i></div>
+        <div class="boot-splash-hint">首次打开需要载入游戏，之后会更快</div>
+      </div>
+    </div>
     <div
       id="file-open-help"
       hidden

@@ -2941,6 +2941,84 @@ try {
   check(rolledBackV6?.version === 6 && rolledBackV6.essence === 6789 + 120 + 220 && !('companionLevel' in rolledBackV6), '撤回后写出的 v6 存档应含退回灵髓且不含木灵字段');
   await rollbackContext.close();
 
+  // —— 启动性能：首帧启动页、启动时不请求 12 张法相模型、内联基础主角不发起图片请求、法相按需补载 ——
+  const bootContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const bootPage = await bootContext.newPage();
+  const bootErrors = [];
+  bootPage.on('pageerror', (error) => bootErrors.push(`pageerror: ${error.message}`));
+  let delayedBootScript = false;
+  await bootPage.route(/(\/src\/main\.ts(?:\?|$)|\/assets\/index-[^/]+\.js(?:\?|$))/, async (route) => {
+    if (!delayedBootScript) {
+      delayedBootScript = true;
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+    await route.continue();
+  });
+  await bootPage.goto(gameUrl, { waitUntil: 'commit', timeout: 30000 });
+  await bootPage.waitForSelector('#boot-splash', { state: 'visible', timeout: 5000 });
+  const bootSplashShown = await bootPage.evaluate(() => {
+    const el = document.getElementById('boot-splash');
+    const style = el ? getComputedStyle(el) : null;
+    return {
+      title: document.querySelector('.boot-splash-title')?.textContent ?? '',
+      sub: document.querySelector('.boot-splash-sub')?.textContent ?? '',
+      display: style?.display ?? '',
+      opacity: style?.opacity ?? '',
+      rect: el ? { width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height } : null,
+    };
+  });
+  check(Boolean(delayedBootScript) && bootSplashShown.title === '建木录' && bootSplashShown.sub.includes('正在唤醒建木') && bootSplashShown.display !== 'none' && bootSplashShown.opacity !== '0' && bootSplashShown.rect?.width === 900 && bootSplashShown.rect?.height === 1600, '脚本尚未加载完成时应立即显示全屏建木录启动页');
+  await bootPage.screenshot({ path: join(shots, 'm0-47-boot-splash.png') });
+  await waitForGame(bootPage);
+  await bootPage.waitForTimeout(450);
+  const bootReady = await bootPage.evaluate(() => {
+    const scene = window.__JIANMU.game.scene.getScene('ChopScene');
+    const resources = performance.getEntriesByType('resource').map((entry) => entry.name);
+    const evoKeys = ['verdant', 'crimson', 'lunar'].flatMap((path) => [1, 2, 3, 4].map((stage) => `evo-${path}-${stage}`));
+    return {
+      splashHidden: document.getElementById('boot-splash')?.hidden === true,
+      splashExists: Boolean(document.getElementById('boot-splash')),
+      heroTexture: scene?.hero?.texture?.key ?? '',
+      modelKey: scene?.evolutionModelKey ?? '',
+      evoTextures: evoKeys.filter((key) => scene?.textures?.exists(key)).length,
+      evoRequests: resources.filter((name) => /evolution_(verdant|crimson|lunar)_[1-4]/.test(name)).length,
+      heroAssetRequests: resources.filter((name) => /char_hero_ink/.test(name)).length,
+      resourceKinds: resources.map((name) => name.split('/').pop()),
+    };
+  });
+  check(bootReady.splashExists && bootReady.splashHidden, '启动页应在 ChopScene 激活后自动淡出并隐藏');
+  check(bootReady.heroTexture === 'inkHero' && bootReady.modelKey === 'inkHero', '启动就绪后应立即显示内联的基础小猿妖模型');
+  check(bootReady.evoTextures === 0 && bootReady.evoRequests === 0, '启动时不得预载或请求任何一张法相整身模型（12 张应全部按需加载）');
+  check(bootReady.heroAssetRequests === 0, '基础主角 WebP 应内联在脚本中，启动时不得再单独请求 char_hero_ink 图片');
+  await bootPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.state.realmLevel = 2;
+    c.state.evolutionPath = 'verdant';
+    c.debugSetCultivation(0, 2);
+  });
+  await bootPage.waitForFunction(() => window.__JIANMU.game.scene.getScene('ChopScene').evolutionModelKey === 'evo-verdant-1', undefined, { timeout: 6000 });
+  await bootPage.waitForTimeout(180);
+  const bootLazy = await bootPage.evaluate(() => {
+    const scene = window.__JIANMU.game.scene.getScene('ChopScene');
+    const evoNames = performance.getEntriesByType('resource').map((entry) => entry.name).filter((name) => /evolution_(verdant|crimson|lunar)_[1-4]/.test(name)).map((name) => name.split('/').pop());
+    const evoLoaded = ['verdant', 'crimson', 'lunar'].flatMap((path) => [1, 2, 3, 4].map((stage) => `evo-${path}-${stage}`)).filter((key) => scene.textures.exists(key));
+    return { modelKey: scene.evolutionModelKey, textureKey: scene.hero?.texture?.key ?? '', evoNames, evoLoaded };
+  });
+  check(bootLazy.modelKey === 'evo-verdant-1' && bootLazy.textureKey === 'evo-verdant-1' && bootLazy.evoLoaded.length === 1, '择定青木 1 阶后应只补载并显示 evolution_verdant_1 这一张模型');
+  check(bootLazy.evoNames.length === 1 && bootLazy.evoNames[0].includes('evolution_verdant_1'), '首张法相只应产生一次对应图片请求，不触发其余 11 张');
+  check(bootErrors.length === 0, `启动性能流程不应有页面错误：${bootErrors.join(' | ')}`);
+  await bootContext.close();
+  const loadTest = {
+    splashShown: true,
+    splashHiddenAfterReady: bootReady.splashHidden,
+    evoTexturesAtBoot: bootReady.evoTextures,
+    evoRequestsAtBoot: bootReady.evoRequests,
+    heroAssetRequestsAtBoot: bootReady.heroAssetRequests,
+    lazyLoadedModel: bootLazy.modelKey,
+    lazyEvolutionRequests: bootLazy.evoNames.length,
+    lazyTextures: bootLazy.evoLoaded.length,
+  };
+
   check(errors.length === 0, `控制台出现报错：\n${errors.join('\n')}`);
 
   console.log(
@@ -3088,6 +3166,7 @@ try {
         },
         codexTest,
         battleTest,
+        loadTest,
         trialEssenceGain: afterTrialReload.state.essence - beforeTrial.state.essence,
         towerClearedAfterReload: afterTrialReload.state.towerCleared,
         rootProbabilityTitle: rootTitle,
@@ -3144,6 +3223,7 @@ try {
           'm0-44-trial-skill-battle.png',
           'm0-45-trial-aegis.png',
           'm0-46-mobile-trial-prep.png',
+          'm0-47-boot-splash.png',
         ],
       },
       null,

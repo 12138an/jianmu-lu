@@ -6,7 +6,7 @@
 
 > **本轮重做（2026-12-20）：** 按试玩反馈，从桌面仪表盘改成 **900×1600 的 9:16 竖屏**，尽量贴近《寻道大千》的主界面感觉：左上圆形头像 + 角色名 + 道行 + 灵髓资源；顶部传闻条；深青墨色林间主舞台（月轮、雾气、建木、小妖）；根脉名与境界盖在树根处；修为条（年轮）+ 右侧「养根」金钮；四维横排；4×3 十二器格 + 右侧最近所得竖列；底部四枚功能图标夹着正中央的圆形金色「砍树」大按钮。六项战斗属性仍收进「详细属性」面板，点四维横条或底部「属性」打开。
 >
-> 玩法手感也往那里靠：**每掉一件装备先弹出「替换 / 分解」对比面板**，不会偷偷自动换装；自动砍树与手动砍树都会在待选择时停下，选完才继续。神 / 圣 / 道品质选择后仍会触发「新录」。角色历经三次改稿：最初的橘红法袍 AI 灵猿、程序绘制的赛璐璐小猿妖、偏西方绘本的水墨水彩版都已撤下；当前是调用 **Stable Horde 的 Z-Image-Turbo** 生成的国风动漫小猿妖——高马尾朱红发带、赭棕蓬毛、大圆猴耳、斜飞浓眉、半眯金眸、小虎牙坏笑，墨绿交领短袍配米白领缘、朱红腰带与青玉佩，肩扛石斧；粗黑手绘墨线 + 低饱和淡彩，神态灵动，向《寻道大千》的角色美术气质靠拢，但物种、脸、服饰与道具均为原创。母图经本地 Canvas 去底、裁边、缩到 598×800 透明 PNG（`src/assets/char_hero_ink.png`）；没有拿任何原作角色或截图作输入/垫图。
+> 玩法手感也往那里靠：**每掉一件装备先弹出「替换 / 分解」对比面板**，不会偷偷自动换装；自动砍树与手动砍树都会在待选择时停下，选完才继续。神 / 圣 / 道品质选择后仍会触发「新录」。角色历经三次改稿：最初的橘红法袍 AI 灵猿、程序绘制的赛璐璐小猿妖、偏西方绘本的水墨水彩版都已撤下；当前是调用 **Stable Horde 的 Z-Image-Turbo** 生成的国风动漫小猿妖——高马尾朱红发带、赭棕蓬毛、大圆猴耳、斜飞浓眉、半眯金眸、小虎牙坏笑，墨绿交领短袍配米白领缘、朱红腰带与青玉佩，肩扛石斧；粗黑手绘墨线 + 低饱和淡彩，神态灵动，向《寻道大千》的角色美术气质靠拢，但物种、脸、服饰与道具均为原创。母图经本地去底、裁边、缩到 598×800；运行使用 68.5KB 透明 WebP（`src/assets/char_hero_ink.webp`，首屏以 `?inline` 内联进主脚本，PNG 母图归档在 `art_src/char_hero_ink.png`）；没有拿任何原作角色或截图作输入/垫图。
 >
 > **2026-12-21 更新 · 随机掉率与桃露（砍树次数）：** 年轮不再是“每 4 点必掉一件”。现在是**每一刀独立掷掉宝概率**：年轮越满，机缘越足；掉宝后年轮归零（三阶「回环」保留 1 点，器纹「回响」还有概率再留 1 点）。砍树不再是免费的无限点击，每次砍树消耗 1 次 **桃露**；桃露可通过自然回气、每日晨露、镇祟塔首通、养根晋阶与「打坐凝露」用灵髓兑换获得。顶部新桃露胶囊 / 大斧下方的“余 N 次”与「桃露」面板展示余量与获取途径；桃露耗尽后大斧与自动砍树都会停下等待回气。数值与验收细节见下方「随机掉率与桃露」小节。
 >
@@ -26,11 +26,13 @@
 >
 > **2026-12-21 接着做 · 战斗战策：** 祟试不再只点一下就看自动过程。每场开打前先进入「战前择策」：**破军·裂空斩**（每第 3 次出手追加无视闪避的 85% 攻击伤害）、**回春·青囊诀**（首次气血≤50% 时回复 24% 最大气血）、**镇岳·镇岳印**（首次致命伤时保命并回复 18% 最大气血），三选一入阵；战中顶部战策条记录触发次数，战技有独立日志、飘字与血条结算。每赢一层、选完吉签后下一层可重新择策；失败重试与踏入无尽也会重新选择。战策选择写入存档 v6 的 `trialSkill`。详见下方「战策与战技」小节。
 >
+> **2026-12-21 后续修复 · 启动加载：** 祟试入口前的内容不改，专修「每次打开要等很久」。首屏不再预载 12 张法相整身模型（改为择道/升阶时按需只加载当前一张）；519KB 的基础主角 PNG 换成 68.5KB 透明 WebP 并内联进主脚本，启动时不另发图片请求；新增 `#boot-splash` 启动页，脚本尚未到达就显示金印录字与载入提示，场景激活后自动淡出。优化前线上冷缓存测到 `ChopScene` 首次可用约 37.1s；优化后实测见「启动加载优化」小节。
+>
 > **长期设计蓝本：《寻道大千》。** 后续的界面布局、信息层级、属性结构与玩法完善，默认以它的主页 / 属性面板 / 装备成长结构为参照，不用再次提醒；只借鉴结构与节奏，不复制其素材、图标、字体、文案或具体美术。项目内记录见 [AGENTS.md](AGENTS.md) 第 2 节“长期产品蓝本”条。
 
 - 技术：Phaser 3 + TypeScript + Vite；设计尺寸 **900×1600，9:16**（桌面浏览器中居中显示）。
 - 运行时无联网、无账号、无内购、无广告；每日晨露与每日修行是本地日历日课，不强制连续签到、不设断签惩罚。
-- 主角是 Stable Horde 的 Z-Image-Turbo 生成、再经本地去底裁剪的原创国风动漫小猿妖（`src/assets/char_hero_ink.png`，透明 PNG 598×800）；建木、远山、深青墨色背景、月轮、雾气、粒子、图标与 UI 都为本项目程序/CSS 绘制；音效为 Web Audio 合成。没有使用任何现有游戏的角色、立绘、图标、字体或音频作为游戏素材。旧立绘已移到 `art_src/archive/` 或不参与构建。研究用的《寻道大千》截图只做界面/风格分析，交付前已删除。
+- 主角是 Stable Horde 的 Z-Image-Turbo 生成、再经本地去底裁剪的原创国风动漫小猿妖（`src/assets/char_hero_ink.webp`，68.5KB 透明 WebP 598×800，启动时内联进主脚本；PNG 母图在 `art_src/char_hero_ink.png`）；建木、远山、深青墨色背景、月轮、雾气、粒子、图标与 UI 都为本项目程序/CSS 绘制；音效为 Web Audio 合成。没有使用任何现有游戏的角色、立绘、图标、字体或音频作为游戏素材。旧立绘已移到 `art_src/archive/` 或不参与构建。研究用的《寻道大千》截图只做界面/风格分析，交付前已删除。
 
 ## 运行
 
@@ -90,6 +92,14 @@
 - **实现**：`rules.ts` 新增 `ENDLESS_START_FLOOR / ENDLESS_AFFIXES / endlessAffixForFloor / endlessFloorReward / endlessCheckpointFloor / endlessFloorDef`，`GameState.endlessBest`（初始 0；parseSave clamp 旧档默认0；重置清0）；`TrialStartedPayload` 新增 `mode:'tower'|'endless'`、`affix`、`recordAvailable`、`endlessBest`。`controller.onStartTrial` 在 `towerCleared>=10` 时切无尽并从 `endlessCheckpointFloor(endlessBest)` 出发；`startEndlessTrialNow` 纯模拟、新纪录才加灵髓、更新 `endlessBest` 与 `endlessFloor`，胜者置 `lastTrialCanContinue=true`；`onChooseTrialBoon` 复用 `startTrialNow` 分支，无尽时继续下一层；关闭/重试/重开清吉签与模式。HUD `onTrialStarted` 切换标题/奖励标签/词缀栏/最高纪录；`finishTrialPlayback` 无尽胜利显示「新界已越 / 祟退」、新界灵髓、最高层与「择签 · 下一层 + 止步」，失败显示「力有不逮 / 劫数已尽」、最高层保留、`再入祟途`；`nextTrial` 对无尽任意胜局开三签；`trial-endless` 仅普通终章首通显示；`applyState` 将通关后的快捷格副标题设为「无尽」，按钮 title 提示 `已清净，可挑战无尽祟途（最高 N 层）`。`style.css` 末尾新增赭红-深绿词缀条、金色踏入无尽按钮；手机端四维大字允许换行，避免高练度数值把左右两栏撑出卡片。
 - **手机与对手**：390×844 实测词缀条、`#trial-next`、`#trial-retry` 等可正常显示；超高练度数值换行后 card scrollWidth=clientWidth=376、无横向溢出。第 11–16 层测试用超高属性只做流程验收（截图中的巨大四维是测试注入），正式敌人成长与奖励按公式计算。
 - **自动验收**：smoke 独立 900×1600 context 注入通关状态与 12 件高属器 → 点 `#trial-btn` 直接 `mode:endless` 第 11 层，词缀 `frenzy`、标题「无尽祟途 · 每五层换一祟厄」、`recordAvailable=true`；点跳过演出后显示「新界已越 / 新界首胜 · 灵髓 +6,136 · 最高 11 层」与「择签 · 下一层」；连续 6 层（11→16）每层点 `trial-next` 后选 `edge` 吉签，逐层收集 `trial-started` payload：楼层递增、`firstClear=true`、`endlessBest=floor`、boons 长度 0→5 且全 edge；第 11–15 层 `affixId=frenzy`，16 层 `bulwark/坚壁`；总奖励 57,936 与 state.essence 一致；`towerCleared` 仍 10。点「止步」关闭并 reload → `endlessBest=16` 保留，`#trial-btn` title 含「无尽祟途」「最高 16 层」。重入从第 16 层出发，`recordAvailable=false/reward=0`，头部「已越 / 0」且仍坚壁；胜利显示「祟退 / 此界已越…」且无「灵髓 +」，最高仍16；关闭后清空装备再入（仍16层）→ 败北时最高16保留、显示「再入祟途」、下一层隐藏；点再入从16层开始且 `boons=[]`。截图 `m0-27-endless.png`（第11层狂祟战斗）、`m0-28-endless-victory.png`（第11层新界首胜）、`m0-29-endless-bulwark.png`（第16层坚壁+5签）、`m0-30-endless-record.png`（最高16主屏）、`m0-31-endless-defeat.png`（弱器装败北保留纪录）；summary 新增 `endlessTest {unlockTowerCleared:10, startFloor:11, floorsCleared:16, best:16, affixSequence:['frenzy'×5,'bulwark'], boonsCarry:true, rewardsTotal:57936, oldFloorRewardZero:true, checkpointReplayFloor:16, defeatKeptBest:true, retryClearsBoons:true, reloadPersisted:true}`。终章测试额外断言 `#trial-endless` 可见；快捷格副标题断言更新为「无尽」。
+
+### 启动加载优化（2026-12-21 后续修复）
+
+- **问题定位**：`ChopScene.preload()` 过去会阻塞加载 1 张 519KB PNG 主角 + 12 张法相整身 WebP（约 1.3MB）。首屏必须等这 13 张全部过 Phaser Loader 才 `create()`；在慢网/GitHub Pages 上并发图片请求会拖到几十秒，且加载期间只有空画布。优化前 390×844 冷缓存线上实测：DOMContentLoaded ≈4.5s、`game.isBooted` ≈5.1s、`ChopScene` 首次可操作 ≈37.1s，启动期间共 17 个资源、传输约 2.23MB——其中 12 张法相图是最大且完全用不到的启动负担。
+- **基础主角改为内联 WebP**：`src/assets/char_hero_ink.png` 母图归档到 `art_src/char_hero_ink.png`；运行用 `src/assets/char_hero_ink.webp`（598×800 透明 WebP quality90，68.5KB，较 519KB PNG 缩 86.8%）。`ChopScene.ts` 用 `import heroUrl from '../assets/char_hero_ink.webp?inline'`：Vite 将其作为 `data:image/webp` 内联进主脚本，首屏不再单独发 `char_hero_ink.*` 请求，也不会生成 `dist/assets/char_hero_ink-*.png`；`this.load.image('inkHero', heroUrl)` 保持不变。主脚本由约 1.415MB 增至约 1.507MB（原始，gzip 465KB），换掉 519KB 独立图片请求，并消灭首屏图片阻塞。
+- **12 张法相改为按需懒加载**：`ChopScene.preload()` 现在只加载 `inkHero`，不再遍历 `EVOLUTION_HERO_URLS`。新增 `pendingHeroImages`、`wantedEvolutionPath`、`wantedEvolutionStage`；`updateHeroAppearance` 记录目前想要的道途/阶段，`applyEvolutionHeroModel` 发现 `textures.exists('evo-…')` 为假时先继续用基础小猿妖，同时调用 `requestEvolutionHeroTexture(path, stage)`：用原生 `new Image()` 只请求这一张 WebP，`onload` 后 `this.textures.addImage(key, image)`；若此时玩家又切了别的道途/阶段则不复用旧回调（不会出现旧图覆盖新形态）；已加载纹理留在缓存，切回即复用。启动时 `evoTextures=0`、法相请求=0；首次择青木 1 阶只补载 `evolution_verdant_1` 一张，后续升阶只载对应阶，不再预下载其余 11 张。异闻录/大图的 `<img loading="lazy">` 仍按打开图鉴时加载。
+- **启动页**：`index.html` 在 `<head>` 内联一段关键样式、`<body>` 顶部新增 `#boot-splash`：深青墨林底、金印「录」、「建木录」、「正在唤醒建木，稍候片刻…」、流动金绿进度条与提示「首次打开需要载入游戏，之后会更快」。它在 JS 到达前就可绘制，避免长时间空画布。`main.ts` 在 `new Phaser.Game(config)` 后每 60ms 检查 `game.scene.isActive('ChopScene')`，就绪后给启动页加 `.is-done`（0.28s 淡出），300ms 后 `hidden=true`；`z-index:9998` 低于 `#file-open-help` 的 9999，不影响 file:// 提示。支持 `prefers-reduced-motion` 停止进度条动画。
+- **自动验收（smoke 已通过）**：新增独立 `bootContext`，首次请求主脚本故意延迟 1.2s 以截取启动页 m0-47-boot-splash.png（全屏 900×1600、标题「建木录」、文案含「正在唤醒建木」、非透明可见）；之后 `waitForGame` 就绪，断言启动页已隐藏、`hero.texture.key==='inkHero'`、模型 key 为 inkHero、所有 12 个 `evo-*` 纹理均不存在、`performance.resource` 中 evolution 请求=0、`char_hero_ink` 独立资源请求=0。随后设 `realmLevel=2 / evolutionPath='verdant'` 并 `debugSetCultivation`，等待模型 key 变为 `evo-verdant-1`：只产生 1 个 evolution 图片请求且文件名含 `evolution_verdant_1`，只存在 1 个法相纹理，无 pageerror；summary `loadTest {splashShown:true, splashHiddenAfterReady:true, evoTexturesAtBoot:0, evoRequestsAtBoot:0, heroAssetRequestsAtBoot:0, lazyLoadedModel:'evo-verdant-1', lazyEvolutionRequests:1, lazyTextures:1}`；截图列表新增 m0-47-boot-splash.png。旧全量 smoke 流程（法相各阶/异闻录/战策/手机等）全部继续通过。
 
 ### 战策与战技（战前择策，2026-12-21 后续更新）
 
@@ -270,6 +280,8 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 ![镇岳战策在第 6 层触发镇岳印：首次致命伤被挡下并回复气血，结算条保留镇岳印触发次数](docs/screenshots/m0-45-trial-aegis.png)
 
 ![手机战前择策（390×844）：三张战策卡单列、暂退/入阵开战按钮都在视口内，不横向溢出](docs/screenshots/m0-46-mobile-trial-prep.png)
+
+![启动页：脚本尚未加载完成时立即显示金印「录」、建木录、正在唤醒建木与载入进度条，场景就绪后自动淡出](docs/screenshots/m0-47-boot-splash.png)
 
 > 以上截图由自动验收脚本截取；画面里的高额道行与灵髓是测试注入值，用来看 UI、树形、器纹与数值，不是正常开局。旧版横屏总览图 `m0-07-root-stages.jpg` 已随改版删除。
 

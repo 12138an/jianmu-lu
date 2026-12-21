@@ -1,6 +1,6 @@
 # 《建木录》成长与节奏设计
 
-> 状态：v0.24 / 应用版 v0.3.0（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + Android WebView 应用 / GitHub Pages / 检查更新 + 行记目标 21 条 + 无尽祟途 + 境界法相三途（整身模型12张） + 异闻录三卷图鉴（法相12 / 祟影18 / 遗物48，分卷奖励） + 战前择策三战策（破军/回春/镇岳，战中战技） + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
+> 状态：v0.25 / 应用版 v0.3.0（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + Android WebView 应用 / GitHub Pages / 检查更新 + 行记目标 21 条 + 无尽祟途 + 境界法相三途（整身模型12张） + 异闻录三卷图鉴（法相12 / 祟影18 / 遗物48，分卷奖励） + 战前择策三战策（破军/回春/镇岳，战中战技） + 启动性能修复（内联WebP主角/12法相懒加载/即时启动页） + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
 > 目标：让玩家在“叩木 → 得物 → 变强 → 解锁新东西 → 再叩木”的循环里，持续感到自己在成长；节奏循序渐进，不靠付费、打卡或数值墙拖时间。
 > 适用范围：单人桌面游戏。无联网、无账号、无内购、无广告、无 PVP。
 > 长期产品蓝本：《寻道大千》。后续界面布局、信息层级、属性结构与成长玩法的完善默认以它为参照，不用再次提醒；只借鉴结构与节奏，数值、命名、素材与视觉仍原创。
@@ -523,6 +523,16 @@
 - 自动验收 battleContext/sunderContext/aegisContext/battleMobileContext：战前 3 卡默认破军、未触发 trial-started；选回春入阵→真实青囊诀回复36点气血（150→102→结算60）与 skill 日志/飘字/计数、skip 后仍显示已触发1次；刷新后 prep 仍选回春、暂退可关。强器装破军首层每第3击裂空斩胜利→择签→第2层再 prep 且保留破军。towerCleared=5 普通器装进第6层选镇岳→镇岳印首次致命伤回27点血并存活→结算显示触发1次。手机战前 sheet/3卡/暂退/入阵均不横向溢出且触屏选回春入阵、skip、关闭。summary battleTest 全 true；旧全量 smoke 以 autoStartTrial=true 继续通过；新增截图 m0-43..46。
 - 平衡/定位：三策强度各有场景：破军给长线输出/对高闪避敌人稳定补伤；回春给中血线的容错；镇岳给高爆发层的保命（不能防御重复致命）。它们不替代装备、法相、吉签与操作/词缀，只是把「战前判断」与「战中反馈」补上；后续可再加更多战策或让战策有解锁条件，但先保持三策全开放、每场可重选。
 
+
+### 4.25 启动加载性能修复（2026-12-21）
+
+- 用户反馈：每次打开游戏画面要加载很久才出来。定位：ChopScene.preload 阻塞载入 hero PNG 519KB + 12张法相 WebP 1.15MB（13张图），Phaser 要等全部 preload 完成才 create；无启动反馈只有空画布。优化前线上 390×844 冷缓存实测 DOM≈4.5s、game.isBooted≈5.1s、scene.isActive≈37.1s，17资源/2.23MB传输；12张法相请求耗10–30s且首屏完全用不到。
+- 基础主角：PNG 519KB→透明 WebP q90 68.5KB（598×800）；ChopScene 导入 `char_hero_ink.webp?inline`，Vite 以 data:image/webp 内联进主脚本→startup 不再发 char_hero 独立图片请求，dist 不产出 char_hero 文件；PNG母图归档 art_src/char_hero_ink.png。主脚本 1.415MB→1.507MB raw（gzip 395→465KB），换掉519KB图片请求与阻塞；总初始gzip略增~70KB但请求数大幅减少、无图片阻塞，实测见下。
+- 法相懒加载：preload 只 load inkHero；新增 pendingHeroImages/wantedEvolutionPath/wantedEvolutionStage。updateHeroAppearance 记录目标；applyEvolutionHeroModel 缺失纹理→applyBase先显示基础模型 + requestEvolutionHeroTexture（new Image→onload addImage）；回调仅在当前目标仍为该 path/stage 时 apply，快速切换不旧图覆盖，已载纹理复用。启动零 evo 纹理/请求；首次青木1阶只载 evolution_verdant_1 一张。异闻录大图 loading=lazy 照旧。
+- 启动页：index head 内联关键 CSS，body 顶部 #boot-splash（深青底、金印录字、建木录、正在唤醒建木、流动进度条、首次提示）；z-index9998 在 file-open-help9999 下；main.ts 60ms 检测 scene active→.is-done淡出0.28s→300ms hidden；reduced-motion 停动画。
+- 验收：新增独立 bootContext（延迟主脚本1.2s）截图 m0-47-boot-splash.png；游戏就绪后 splash hidden、inkHero、模型key inkHero、evo纹理0/请求0/char_hero资源请求0；设 verdant realm2 debugSetCultivation→只加载 evo-verdant-1、仅1次 evolution 请求、1个法相纹理；无 pageerror。旧全量 smoke 全通过。summary loadTest。构建产物：HTML≈44KB raw/11KB gzip、CSS≈153KB/29KB、JS≈1.507MB/465KB，12张 WebP 留在 assets 供懒加载；dist 不含 char_hero 独立文件；无 image preload。
+- 结果：初始传输从约2.23MB/17资源降到约1.6–1.7MB/4资源（含版本与 favicon；浏览器gzip后主脚本约465KB），首屏只依赖 HTML/CSS/JS 三类请求；具体线上冷/热启动实测记录在README小节。后续可选优化：service worker / 长缓存（当前依赖浏览器HTTP缓存与hash文件名）。
+
 ---
 
 ## 5. 中后期系统设计
@@ -672,6 +682,7 @@
 - [x] 整身进化模型替换（用户反馈后）：12张独立整身透明立绘（3道途×4阶，AI Horde Z-Image-Turbo生成、本地去底裁切），从少年→青年→法相→神君的完整新造型；ChopScene改真实 hero.setTexture + 自适应缩放，删除原叠层；新增 evolutionModelKey；smoke 验证纹理 key 与reload；文档/截图更新，上线。
 - [x] 异闻录·图鉴收集（v0.3.0 后续）：行记面板双页签，三卷（法相图录12整身模型卡+click大图、祟影异闻18条原创异闻、遗物图录48格最高品质）；evolutionSeenMask/relicCodex/codexClaimedMask 存档 v6 兼容；分卷集齐奖励 灵髓+340/桃露共12上限；smoke/codexContext+codexMobileContext全通过；截图 m0-38..42，已上线。
 - [x] 战斗玩法·战策与战技（v0.3.0 后续）：每场战前择一（破军·裂空斩/回春·青囊诀/镇岳·镇岳印），战中 skill 事件、战策条计数、飘字/日志/音效/血条联动；trialSkill 存档 v6；塔层续层/重试/无尽重入均可重择；正式路径不再直接开打，旧回归 autoStartTrial 兼容；battleTest 全通过，截图 m0-43..46，已上线。
+- [x] 启动加载性能修复（v0.3.0 后续）：基础主角68.5KB WebP内联进主脚本（无独立图片请求）、12张法相整身WebP全部移出preload改为择道/升阶按需加载1张、新增即时#boot-splash启动页自动淡出；bootContext验证首屏0法相纹理/0evolution请求/0 hero独立请求，择verdant只补载1张；旧smoke全通过，截图m0-47，已上线。
 - [x] 12 个部位与 9 档品质都能出现（调试面板可强制高品质方便验证）。
 - [x] 换装、分解灵髓、道行滚动正确；刷新后进度保留（本地存档）。
 - [x] 顶部栏清楚显示道行、桃露余量、灵髓、已叩、已得；树根处显示年轮/掉率、根脉阶位与下一阶解锁；主界面下方显示十二器与最近所得。

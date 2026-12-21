@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import heroUrl from '../assets/char_hero_ink.png';
+// 首屏唯一必需的主角立绘：68KB WebP 以 data URL 内联进主脚本，省掉一次慢网络图片请求。
+import heroUrl from '../assets/char_hero_ink.webp?inline';
 import evoVerdant1Url from '../assets/heroes/evolution_verdant_1.webp';
 import evoVerdant2Url from '../assets/heroes/evolution_verdant_2.webp';
 import evoVerdant3Url from '../assets/heroes/evolution_verdant_3.webp';
@@ -105,6 +106,10 @@ export class ChopScene extends Phaser.Scene {
   public evolutionStage = 0;
   /** 自动验收可读：当前加载的整身模型纹理 key（inkHero 或 evo-<path>-<stage>）。 */
   public evolutionModelKey = 'inkHero';
+  /** 法相模型按需加载：只拉取当前道途/阶段的 1 张，不再启动时预载全部 12 张。 */
+  private readonly pendingHeroImages = new Map<string, HTMLImageElement>();
+  private wantedEvolutionPath: EvolutionPathId | null = null;
+  private wantedEvolutionStage = 0;
 
   private leafEmitter!: Phaser.GameObjects.Particles.ParticleEmitter;
   private chipEmitter!: Phaser.GameObjects.Particles.ParticleEmitter;
@@ -124,11 +129,6 @@ export class ChopScene extends Phaser.Scene {
 
   public preload(): void {
     this.load.image('inkHero', heroUrl);
-    for (const path of ['verdant', 'crimson', 'lunar'] as const) {
-      EVOLUTION_HERO_URLS[path].forEach((url, index) => {
-        this.load.image(`evo-${path}-${index + 1}`, url);
-      });
-    }
   }
 
   public create(): void {
@@ -374,6 +374,8 @@ export class ChopScene extends Phaser.Scene {
     const pathDef = state.evolutionPath && stage > 0 ? evolutionPathById(state.evolutionPath) : undefined;
     const key = pathDef ? `${pathDef.id}:${stage}` : state.realmLevel >= 1 ? `unbound:${state.realmLevel}` : 'mortal:0';
     if (key === this.evolutionVisualKey) return;
+    this.wantedEvolutionPath = pathDef?.id ?? null;
+    this.wantedEvolutionStage = pathDef ? Math.max(1, Math.min(4, stage)) : 0;
     this.evolutionVisualKey = key;
     this.evolutionStage = stage;
     this.heroBack.clear();
@@ -422,11 +424,35 @@ export class ChopScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * 法相立绘按需加载：启动时只加载 inkHero；玩家择道/升阶时才用原生 Image 拉取当前那一张，
+   * 加载完成后 addImage 进 Phaser 纹理缓存。切换很快时旧请求不会覆盖新形态，之后切回可直接复用。
+   */
+  private requestEvolutionHeroTexture(path: EvolutionPathId, stage: number): void {
+    const textureKey = `evo-${path}-${Math.max(1, Math.min(4, stage))}`;
+    if (this.textures.exists(textureKey) || this.pendingHeroImages.has(textureKey)) return;
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => {
+      this.pendingHeroImages.delete(textureKey);
+      if (!this.textures.exists(textureKey)) this.textures.addImage(textureKey, image);
+      if (this.wantedEvolutionPath === path && this.wantedEvolutionStage === stage) {
+        this.applyEvolutionHeroModel(path, stage);
+      }
+    };
+    image.onerror = () => {
+      this.pendingHeroImages.delete(textureKey);
+    };
+    this.pendingHeroImages.set(textureKey, image);
+    image.src = EVOLUTION_HERO_URLS[path][Math.max(0, Math.min(3, stage - 1))];
+  }
+
   /** 真正整身替换模型：每条进化链的四阶各自使用完整的透明立绘 PNG。 */
   private applyEvolutionHeroModel(path: EvolutionPathId, stage: number): void {
     const textureKey = `evo-${path}-${Math.max(1, Math.min(4, stage))}`;
     if (!this.textures.exists(textureKey)) {
       this.applyBaseHeroModel();
+      this.requestEvolutionHeroTexture(path, stage);
       return;
     }
     if (this.hero.texture.key !== textureKey) this.hero.setTexture(textureKey);
