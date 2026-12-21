@@ -1696,7 +1696,11 @@ try {
   await mobilePage.locator('#evolution-close').tap();
   await mobilePage.waitForTimeout(160);
   check(!(await mobilePage.locator('#evolution-panel').isVisible()), '手机端点 × 应关闭法相面板');
-  check((await mobilePage.evaluate(() => window.__JIANMU.game.scene.getScene('ChopScene').evolutionVisualKey)) === 'crimson:1', '手机择定赤霄道后应切换为赤霄初相角色外观');
+  const mobileEvoVisual = await mobilePage.evaluate(() => {
+    const scene = window.__JIANMU.game.scene.getScene('ChopScene');
+    return { key: scene.evolutionVisualKey, model: scene.evolutionModelKey, texture: scene.hero?.texture?.key ?? '' };
+  });
+  check(mobileEvoVisual.key === 'crimson:1' && mobileEvoVisual.model === 'evo-crimson-1' && mobileEvoVisual.texture === 'evo-crimson-1', '手机择定赤霄道后应真正整身加载 evolution_crimson_1 模型');
   check(mobileErrors.length === 0, `手机端不应有页面错误：${mobileErrors.join(' | ')}`);
   await mobileContext.close();
 
@@ -1997,7 +2001,7 @@ try {
   await evolutionPage.waitForTimeout(160);
   const readHeroVisual = () => evolutionPage.evaluate(() => {
     const scene = window.__JIANMU.game.scene.getScene('ChopScene');
-    return { key: scene.evolutionVisualKey, stage: scene.evolutionStage, feathers: scene.evolutionFeatherCount };
+    return { key: scene.evolutionVisualKey, stage: scene.evolutionStage, model: scene.evolutionModelKey, texture: scene.hero?.texture?.key ?? '' };
   });
   await evolutionPage.evaluate(() => {
     const c = window.__JIANMU.controller;
@@ -2065,11 +2069,11 @@ try {
   check(((await evolutionPage.locator('.hero-line').textContent()) ?? '').includes('青芽初萌'), '主界面称号行应显示青木道当前法相「青芽初萌」');
   check((await readHeroVisual()).key === 'verdant:1', '青木初相应切换为 verdant:1 角色外观');
   const verdantStage1Visual = await readHeroVisual();
-  check(verdantStage1Visual.stage === 1 && verdantStage1Visual.feathers === 0, '青木初相阶段1尚无叶翼（叶翼从法相2阶展开）');
+  check(verdantStage1Visual.stage === 1 && verdantStage1Visual.model === 'evo-verdant-1' && verdantStage1Visual.texture === 'evo-verdant-1', '青木初相应真正整身替换为 evolution_verdant_1 模型，而不是原模型加叠层');
   await evolutionPage.locator('#evolution-close').click();
   await evolutionPage.waitForTimeout(150);
   await evolutionPage.evaluate(() => { document.getElementById('hud-toast').hidden = true; });
-  await evolutionPage.waitForTimeout(80);
+  await evolutionPage.waitForTimeout(2100);
   await evolutionPage.screenshot({ path: join(shots, 'm0-33-hero-verdant-stage1.png') });
 
   const startTrialAndRead = async () => {
@@ -2120,19 +2124,19 @@ try {
   await evolutionPage.evaluate(() => window.__JIANMU.controller.debugSetCultivation(0, 3));
   await evolutionPage.waitForTimeout(200);
   const lunarStage2 = await readHeroVisual();
-  check(lunarStage2.key === 'lunar:2' && lunarStage2.stage === 2 && lunarStage2.feathers === 3, '元婴境玄月法相应扩展到 stage=2 与3片星羽（每侧）');
+  check(lunarStage2.key === 'lunar:2' && lunarStage2.stage === 2 && lunarStage2.model === 'evo-lunar-2' && lunarStage2.texture === 'evo-lunar-2', '元婴境玄月法相应整身替换为 evolution_lunar_2 模型');
   check((await evolutionPage.locator('.hud-avatar.evo-lunar').count()) === 1 && ((await evolutionPage.locator('.hero-line').textContent()) ?? '').includes('星纱踏影'), '元婴境应显示玄月道法相头像与星纱踏影称号行');
   await evolutionPage.evaluate(() => window.__JIANMU.controller.debugSetCultivation(0, 5));
   await evolutionPage.waitForTimeout(200);
   const lunarStage3 = await readHeroVisual();
-  check(lunarStage3.key === 'lunar:3' && lunarStage3.stage === 3 && lunarStage3.feathers === 4, '炼虚境玄月法相应扩展到 stage=3 与4片星羽');
+  check(lunarStage3.key === 'lunar:3' && lunarStage3.stage === 3 && lunarStage3.model === 'evo-lunar-3' && lunarStage3.texture === 'evo-lunar-3', '炼虚境玄月法相应整身替换为 evolution_lunar_3 模型');
   await evolutionPage.evaluate(() => window.__JIANMU.controller.debugSetCultivation(0, 8));
   await evolutionPage.waitForTimeout(300);
   const lunarStage4 = await readHeroVisual();
-  check(lunarStage4.key === 'lunar:4' && lunarStage4.stage === 4 && lunarStage4.feathers === 5, '大乘/真仙境界玄月法相应达到 stage=4 与5片星羽');
+  check(lunarStage4.key === 'lunar:4' && lunarStage4.stage === 4 && lunarStage4.model === 'evo-lunar-4' && lunarStage4.texture === 'evo-lunar-4', '大乘/真仙境界玄月法相应整身替换为 evolution_lunar_4 模型');
   check(((await evolutionPage.locator('.hero-line').textContent()) ?? '').includes('归月道果'), '真仙境玄月法相称号行应显示归月道果');
   await evolutionPage.evaluate(() => { document.getElementById('hud-toast').hidden = true; });
-  await evolutionPage.waitForTimeout(100);
+  await evolutionPage.waitForTimeout(2100);
   await evolutionPage.screenshot({ path: join(shots, 'm0-36-hero-lunar.png') });
   await evolutionPage.locator('#evolution-btn').click();
   await evolutionPage.waitForSelector('#evolution-panel:not([hidden])', { timeout: 1000 });
@@ -2142,9 +2146,9 @@ try {
   await evolutionPage.locator('#evolution-close').click();
   await evolutionPage.waitForTimeout(160);
   await evolutionPage.evaluate(() => { document.getElementById('hud-toast').hidden = true; });
-  await evolutionPage.waitForTimeout(100);
+  await evolutionPage.waitForTimeout(2100);
   const crimsonStage4 = await readHeroVisual();
-  check(crimsonStage4.key === 'crimson:4' && crimsonStage4.feathers === 5, '真仙境转修赤霄道应显示赤霄极境大翼与法相4阶');
+  check(crimsonStage4.key === 'crimson:4' && crimsonStage4.model === 'evo-crimson-4' && crimsonStage4.texture === 'evo-crimson-4', '真仙境转修赤霄道应整身替换为 evolution_crimson_4 模型');
   check(await evolutionPage.locator('.hud-avatar.evo-crimson').count() === 1, '转修赤霄后头像应换成赤霄焰印');
   await evolutionPage.screenshot({ path: join(shots, 'm0-35-hero-crimson.png') });
   await evolutionPage.locator('#evolution-btn').click();
@@ -2155,9 +2159,9 @@ try {
   await evolutionPage.locator('#evolution-close').click();
   await evolutionPage.waitForTimeout(160);
   await evolutionPage.evaluate(() => { document.getElementById('hud-toast').hidden = true; });
-  await evolutionPage.waitForTimeout(100);
+  await evolutionPage.waitForTimeout(2100);
   const verdantStage4 = await readHeroVisual();
-  check(verdantStage4.key === 'verdant:4' && verdantStage4.feathers === 5, '真仙境转修青木道应显示青木极境金叶大翼与法相4阶');
+  check(verdantStage4.key === 'verdant:4' && verdantStage4.model === 'evo-verdant-4' && verdantStage4.texture === 'evo-verdant-4', '真仙境转修青木道应整身替换为 evolution_verdant_4 模型');
   check(await evolutionPage.locator('.hud-avatar.evo-verdant.is-evolved').count() === 1, '转修青木后头像应换成青木叶印');
   await evolutionPage.screenshot({ path: join(shots, 'm0-34-hero-verdant.png') });
   const evolutionBeforeReload = await gameState(evolutionPage);
@@ -2167,7 +2171,7 @@ try {
   const evolutionAfterReload = await gameState(evolutionPage);
   const reloadedVisual = await readHeroVisual();
   check(evolutionAfterReload.state.evolutionPath === 'verdant' && evolutionAfterReload.state.realmLevel === 8, '法相道途与境界应在刷新后保留');
-  check(reloadedVisual.key === 'verdant:4' && reloadedVisual.feathers === 5, '刷新后仍应显示青木极境大翼外观');
+  check(reloadedVisual.key === 'verdant:4' && reloadedVisual.model === 'evo-verdant-4' && reloadedVisual.texture === 'evo-verdant-4', '刷新后仍应加载青木极境整身模型');
   check(((await evolutionPage.locator('.hero-line').textContent()) ?? '').includes('长生道果'), '刷新后称号行仍显示长生道果');
   check(await evolutionPage.locator('.hud-avatar.evo-verdant.is-evolved').count() === 1 && (await evolutionPage.locator('#evolution-badge').isHidden()), '刷新后青木头像与无提醒徽标状态应保留');
   check(evolutionBeforeReload.state.essence === evolutionAfterReload.state.essence, '刷新不应改变法相转修后的灵髓');
@@ -2588,7 +2592,7 @@ try {
             lunar: { agility: trialLunar.stats.agility, combo: trialLunar.stats.combo, lifesteal: trialLunar.stats.lifesteal },
           },
           stageKeys: [verdantStage1Visual.key, lunarStage2.key, lunarStage3.key, lunarStage4.key, crimsonStage4.key, verdantStage4.key],
-          feathersByStage: [verdantStage1Visual.feathers, lunarStage2.feathers, lunarStage3.feathers, lunarStage4.feathers],
+          modelKeys: [verdantStage1Visual.model, lunarStage2.model, lunarStage3.model, lunarStage4.model, crimsonStage4.model, verdantStage4.model, reloadedVisual.model],
           reloadPersisted: true,
         },
         trialEssenceGain: afterTrialReload.state.essence - beforeTrial.state.essence,

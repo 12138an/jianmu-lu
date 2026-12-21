@@ -953,7 +953,7 @@ export const EVOLUTION_PATHS: readonly EvolutionPathDef[] = [
     boonId: 'guard',
     tagline: '木灵披甲 · 守中带反',
     stageTitles: ['青芽初萌', '木灵披甲', '建木法域', '长生道果'],
-    visuals: ['翠叶绕身 · 额间青印', '枝角叶翼 · 木灵肩甲', '四叶双翼 · 建木披风', '长生神环 · 金叶大翼'],
+    visuals: ['新芽枝角 · 青叶短衣', '枝角叶翼 · 木灵甲胄', '神木枝冠 · 碧叶大翼', '金叶神环 · 建木神君'],
     bonus: { attackPct: 0, hpPct: 0.08, defensePct: 0.10, agilityPct: 0, crit: 0, combo: 0, dodge: 0, lifesteal: 0, counter: 0.02 },
   },
   {
@@ -967,7 +967,7 @@ export const EVOLUTION_PATHS: readonly EvolutionPathDef[] = [
     boonId: 'edge',
     tagline: '赤焰为刃 · 一往无前',
     stageTitles: ['丹火凝芒', '赤霄战衣', '焚天法域', '大日道果'],
-    visuals: ['赤焰绕身 · 眉间火印', '焰角金冠 · 赤羽战翼', '四羽双翼 · 赤霄披风', '大日神环 · 金焰大翼'],
+    visuals: ['赤红焰角 · 丹火短衣', '焰角金冠 · 赤焰羽翼', '赤金焰冠 · 流火大翼', '大日神环 · 金焰神君'],
     bonus: { attackPct: 0.08, hpPct: 0, defensePct: 0, agilityPct: 0, crit: 0.02, combo: 0, dodge: 0, lifesteal: 0, counter: 0 },
   },
   {
@@ -981,7 +981,7 @@ export const EVOLUTION_PATHS: readonly EvolutionPathDef[] = [
     boonId: 'wind',
     tagline: '月华入怀 · 来去无踪',
     stageTitles: ['月华入怀', '星纱踏影', '玄月法域', '归月道果'],
-    visuals: ['月华绕身 · 额间星印', '月轮玄冠 · 星纱羽翼', '四羽双翼 · 玄月披风', '归月神环 · 星羽大翼'],
+    visuals: ['新月发冠 · 靛蓝星袍', '银月玄冠 · 星羽长剑', '月环玄冠 · 星羽法杖', '满月星河 · 归月神君'],
     bonus: { attackPct: 0, hpPct: 0, defensePct: 0, agilityPct: 0.10, crit: 0, combo: 0.04, dodge: 0.02, lifesteal: 0.01, counter: 0 },
   },
 ];
