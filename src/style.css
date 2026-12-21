@@ -9314,6 +9314,463 @@ textarea:focus-visible,
   }
 }
 
+/* ================================================================
+   战策：战前择策、战中战技条与战技演出
+   ================================================================ */
+.trial-skill-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px solid rgba(113, 188, 158, 0.27);
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(20, 56, 46, 0.72), rgba(12, 31, 27, 0.58));
+  color: #c9b895;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.trial-skill-tag {
+  flex-shrink: 0;
+  padding: 2px 5px;
+  border: 1px solid rgba(143, 214, 185, 0.34);
+  border-radius: 4px;
+  color: #9bd7bf;
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 1px;
+  line-height: 1.2;
+}
+
+.trial-skill-name {
+  flex-shrink: 0;
+  color: #ffe0a0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  line-height: 1.2;
+}
+
+.trial-skill-desc {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: #b8ad91;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.trial-skill-count {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: #8ea399;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.trial-skill-bar.is-triggered {
+  border-color: rgba(251, 216, 143, 0.52);
+  box-shadow: inset 0 0 18px rgba(240, 197, 111, 0.06);
+}
+
+.trial-skill-bar.is-triggered .trial-skill-count {
+  color: #ffdb93;
+}
+
+.trial-float--skill {
+  top: 31%;
+  color: #ffd57c;
+  font-size: 23px;
+  letter-spacing: 0.5px;
+  text-shadow: 0 0 18px rgba(255, 184, 82, 0.64), 0 2px 9px rgba(0, 0, 0, 0.72);
+}
+
+.trial-log-line--skill {
+  color: #ffd891;
+}
+
+.trial-prep-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 13;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 20px;
+  background: rgba(3, 10, 8, 0.9);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.trial-prep-overlay[hidden] {
+  display: none;
+}
+
+.trial-prep-sheet {
+  width: 690px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 18px);
+  overflow-y: auto;
+  padding: 23px 24px 22px;
+  border: 1px solid rgba(230, 190, 110, 0.58);
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 52% 0%, rgba(54, 102, 76, 0.46), transparent 57%),
+    linear-gradient(180deg, #20281f, #121711);
+  box-shadow: 0 0 0 6px rgba(226, 180, 90, 0.05), 0 24px 70px rgba(0, 0, 0, 0.64);
+  animation: trialBoonIn 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.trial-prep-kicker {
+  color: #c8b17b;
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 3px;
+}
+
+.trial-prep-title {
+  margin: 5px 0 7px;
+  color: #ffe4a6;
+  font-family: var(--font-display);
+  font-size: 31px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  line-height: 1.2;
+  text-shadow: 0 0 20px rgba(241, 196, 95, 0.22);
+}
+
+.trial-prep-sub {
+  margin: 0;
+  color: #b3a486;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.trial-prep-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 17px;
+}
+
+.trial-skill {
+  appearance: none;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 10px;
+  min-width: 0;
+  padding: 13px 12px 12px;
+  border: 1px solid rgba(167, 185, 139, 0.28);
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at 14% 18%, rgba(64, 123, 100, 0.25), transparent 46%),
+    linear-gradient(180deg, rgba(31, 49, 40, 0.96), rgba(14, 24, 19, 0.98));
+  color: #e6d4ae;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.trial-skill:hover {
+  transform: translateY(-2px);
+  border-color: rgba(188, 227, 184, 0.7);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34), 0 0 18px rgba(138, 214, 174, 0.1);
+}
+
+.trial-skill.is-selected {
+  border-color: rgba(255, 226, 158, 0.85);
+  background:
+    radial-gradient(circle at 14% 18%, rgba(118, 172, 115, 0.4), transparent 48%),
+    linear-gradient(180deg, rgba(64, 71, 48, 0.98), rgba(21, 34, 27, 0.99));
+  box-shadow: 0 0 0 1px rgba(255, 226, 158, 0.2), 0 10px 26px rgba(0, 0, 0, 0.36), 0 0 26px rgba(229, 188, 100, 0.14);
+}
+
+.trial-skill-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgba(242, 213, 151, 0.62);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 28%, #507a63, #1e362c 72%);
+  color: #ffe2a6;
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 1;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+.trial-skill.is-selected .trial-skill-glyph {
+  background: radial-gradient(circle at 35% 28%, #b99a5c, #5d4529 72%);
+  box-shadow: 0 0 18px rgba(243, 204, 127, 0.25);
+}
+
+.trial-skill-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.trial-skill-head {
+  display: flex;
+  flex-direction: column;
+  align-items: baseline;
+  gap: 2px;
+}
+
+.trial-skill-title {
+  color: #ffe2a6;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.trial-skill-tagline {
+  color: #b9a884;
+  font-size: 10.5px;
+  font-style: normal;
+  letter-spacing: 1px;
+}
+
+.trial-skill-rule {
+  color: #c9b99a;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.trial-skill-trigger {
+  color: #8fc5ab;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.trial-skill-chosen {
+  grid-column: 2;
+  justify-self: start;
+  align-self: center;
+  padding: 3px 9px;
+  border: 1px solid rgba(226, 180, 90, 0.24);
+  border-radius: 999px;
+  color: #9d947c;
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.trial-skill.is-selected .trial-skill-chosen {
+  border-color: rgba(255, 229, 168, 0.7);
+  background: rgba(226, 183, 97, 0.16);
+  color: #ffe2a2;
+}
+
+.trial-prep-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 16px;
+}
+
+.trial-prep-hint {
+  flex: 1 1 240px;
+  color: #978e77;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.trial-prep-start {
+  min-width: 122px;
+  min-height: 38px;
+  font-size: 17px;
+  letter-spacing: 1px;
+}
+
+.trial-prep-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.trial-prep-cancel {
+  min-height: 38px;
+  padding: 8px 14px;
+  font-size: 15px;
+}
+
+@media (max-width: 700px) {
+  #ui .trial-skill-bar {
+    gap: 3px 6px;
+    margin-top: 6px;
+    padding: 5px 7px;
+    font-size: 10px;
+  }
+
+  #ui .trial-skill-tag {
+    font-size: 9px;
+    letter-spacing: 0.5px;
+  }
+
+  #ui .trial-skill-name {
+    font-size: 14px;
+  }
+
+  #ui .trial-skill-desc {
+    flex: 1 1 100%;
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 10px;
+    line-height: 1.4;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  #ui .trial-skill-count {
+    margin-left: auto;
+    font-size: 9.5px;
+  }
+
+  #ui .trial-prep-overlay {
+    border-radius: 16px;
+  }
+
+  #ui .trial-prep-sheet {
+    width: 100%;
+    max-width: calc(100% - 12px);
+    max-height: calc(100% - 12px);
+    padding: 15px 12px 14px;
+    border-radius: 14px;
+  }
+
+  #ui .trial-prep-kicker {
+    font-size: 11px;
+    letter-spacing: 1.5px;
+  }
+
+  #ui .trial-prep-title {
+    margin: 4px 0 5px;
+    font-size: 24px;
+    letter-spacing: 1.4px;
+  }
+
+  #ui .trial-prep-sub {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 11px;
+    line-height: 1.5;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  #ui .trial-prep-options {
+    grid-template-columns: 1fr;
+    gap: 7px;
+    margin-top: 10px;
+  }
+
+  #ui .trial-skill {
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    padding: 9px 9px 8px;
+  }
+
+  #ui .trial-skill-glyph {
+    width: 38px;
+    height: 38px;
+    font-size: 21px;
+  }
+
+  #ui .trial-skill-info {
+    gap: 2px;
+  }
+
+  #ui .trial-skill-head {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+  }
+
+  #ui .trial-skill-title {
+    font-size: 17px;
+    letter-spacing: 0.6px;
+  }
+
+  #ui .trial-skill-tagline {
+    font-size: 9.5px;
+  }
+
+  #ui .trial-skill-rule {
+    font-size: 10.5px;
+    line-height: 1.45;
+  }
+
+  #ui .trial-skill-trigger {
+    font-size: 9.5px;
+  }
+
+  #ui .trial-skill-chosen {
+    grid-column: 3;
+    grid-row: 1;
+    padding: 2px 7px;
+    font-size: 9.5px;
+  }
+
+  #ui .trial-prep-foot {
+    gap: 8px;
+    margin-top: 11px;
+  }
+
+  #ui .trial-prep-hint {
+    flex: 1 1 100%;
+    font-size: 10px;
+  }
+
+  #ui .trial-prep-start {
+    flex: 1;
+    width: auto;
+    min-height: 40px;
+    font-size: 16px;
+  }
+
+  #ui .trial-prep-actions {
+    width: 100%;
+    gap: 7px;
+  }
+
+  #ui .trial-prep-cancel {
+    flex: 0 0 72px;
+    min-height: 40px;
+    padding: 8px 8px;
+    font-size: 14px;
+  }
+
+  #ui .trial-float--skill {
+    font-size: 19px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trial-prep-sheet {
+    animation: none;
+  }
+
+  .trial-skill {
+    transition: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .evolution-card {
     animation: none;

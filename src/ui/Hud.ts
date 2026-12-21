@@ -12,6 +12,7 @@ import type {
   RootUpgradedPayload,
   StateSyncPayload,
   TrialStartedPayload,
+  TrialPreparedPayload,
 } from '../controller';
 import evoVerdant1Url from '../assets/heroes/evolution_verdant_1.webp';
 import evoVerdant2Url from '../assets/heroes/evolution_verdant_2.webp';
@@ -60,6 +61,7 @@ import {
   TEMPER_POWER_STEP,
   TRIAL_FLOORS,
   TRIAL_BOONS,
+  TRIAL_SKILLS,
   characterAttributes,
   codexSectionComplete,
   codexSectionDiscovered,
@@ -107,6 +109,7 @@ import {
   runeSummary,
   temperCost,
   trialBoonById,
+  trialSkillById,
   totalPower,
   totalCritChance,
   unlockedRingSkills,
@@ -115,6 +118,7 @@ import {
   type BattleStatId,
   type CodexSectionId,
   type EvolutionPathId,
+  type TrialSkillId,
   type TrialEvent,
 } from '../rules';
 
@@ -265,6 +269,10 @@ export class Hud {
   private readonly trialBoonsEl: HTMLElement;
   private readonly trialBoonOverlayEl: HTMLElement;
   private readonly trialBoonOptionsEl: HTMLElement;
+  private readonly trialPrepOverlayEl: HTMLElement;
+  private readonly trialPrepOptionsEl: HTMLElement;
+  private readonly trialPrepSubEl: HTMLElement;
+  private readonly trialPrepKickerEl: HTMLElement;
   private readonly stashBtnEl: HTMLButtonElement;
   private readonly stashCountEl: HTMLElement;
   private readonly stashPanelEl: HTMLElement;
@@ -315,10 +323,13 @@ export class Hud {
   private activeCodexSection: CodexSectionId = 'evolution';
   private currentState: GameState | null = null;
   private activeTrial: TrialStartedPayload | null = null;
+  private activeTrialPrep: TrialPreparedPayload | null = null;
+  private trialPrepSelection: TrialSkillId = 'sunder';
   private trialTimer = 0;
   private trialEventIndex = 0;
   private trialPlaybackDone = false;
   private trialEventDelay = 420;
+  private trialSkillTriggers = 0;
   private hudToastTimer = 0;
   private breakthroughTimer = 0;
 
@@ -479,6 +490,10 @@ export class Hud {
     this.trialBoonsEl = byId('trial-boons');
     this.trialBoonOverlayEl = byId('trial-boon-overlay');
     this.trialBoonOptionsEl = byId('trial-boon-options');
+    this.trialPrepOverlayEl = byId('trial-prep-overlay');
+    this.trialPrepOptionsEl = byId('trial-prep-options');
+    this.trialPrepSubEl = byId('trial-prep-sub');
+    this.trialPrepKickerEl = byId('trial-prep-kicker');
     this.stashBtnEl = byId<HTMLButtonElement>('stash-btn');
     this.stashCountEl = byId('stash-count');
     this.stashPanelEl = byId('stash-panel');
@@ -817,6 +832,28 @@ export class Hud {
       this.tap();
       bus.emit(EVENTS.uiChooseTrialBoon, button.dataset.boon);
     });
+    this.trialPrepOptionsEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button.trial-skill');
+      if (!button || button.disabled || !button.dataset.skill) return;
+      if (!trialSkillById(button.dataset.skill)) return;
+      this.tap();
+      this.trialPrepSelection = button.dataset.skill as TrialSkillId;
+      this.renderTrialSkillOptions();
+    });
+    byId<HTMLButtonElement>('trial-prep-start').addEventListener('click', () => {
+      if (!this.activeTrialPrep) return;
+      const start = byId<HTMLButtonElement>('trial-prep-start');
+      if (start.disabled) return;
+      this.tap();
+      start.disabled = true;
+      bus.emit(EVENTS.uiBeginTrial, this.trialPrepSelection);
+    });
+    byId<HTMLButtonElement>('trial-prep-cancel').addEventListener('click', () => {
+      if (!this.activeTrialPrep) return;
+      this.tap();
+      this.closeTrialPanel();
+    });
     this.trialPanelEl.addEventListener('click', (event) => {
       if (event.target === this.trialPanelEl) this.closeTrialPanel();
     });
@@ -851,6 +888,7 @@ export class Hud {
     bus.on(EVENTS.equipRuneReforged, this.onRuneReforged);
     bus.on(EVENTS.equipLockToggled, this.onLockToggled);
     bus.on(EVENTS.trialStarted, this.onTrialStarted);
+    bus.on(EVENTS.trialPrepared, this.onTrialPrepared);
     bus.on(EVENTS.dropChoice, this.onDropChoice);
     bus.on(EVENTS.dropResolved, this.onDropResolved);
     bus.on(EVENTS.perf, this.onPerf);
@@ -2226,12 +2264,106 @@ export class Hud {
     this.releaseFocus();
   }
 
+  private onTrialPrepared = (payload: TrialPreparedPayload): void => {
+    window.clearTimeout(this.trialTimer);
+    this.trialTimer = 0;
+    this.activeTrial = null;
+    this.activeTrialPrep = payload;
+    this.trialEventIndex = 0;
+    this.trialPlaybackDone = false;
+    this.trialSkillTriggers = 0;
+    this.trialPrepSelection = payload.skillId;
+    this.applyState(payload.state, false);
+
+    const endless = payload.mode === 'endless';
+    byId('trial-kicker').textContent = endless ? '无尽祟途 · 每五层换一祟厄' : '镇祟塔 · 祟试';
+    byId('trial-floor-label').textContent = endless
+      ? `无尽 · 第 ${payload.floorNumber} 层`
+      : `第 ${payload.floorNumber} 层 / 共 ${payload.totalFloors} 层`;
+    byId('trial-reward-label').textContent = endless ? (payload.recordAvailable ? '新界' : '已越') : '首胜';
+    byId('trial-reward').textContent = formatNumber(endless ? (payload.recordAvailable ? payload.floor.reward : 0) : payload.floor.reward);
+    const affixBar = byId('trial-affix-bar');
+    if (endless && payload.affix) {
+      affixBar.hidden = false;
+      byId('trial-affix-glyph').textContent = payload.affix.glyph;
+      byId('trial-affix-name').textContent = payload.affix.name;
+      byId('trial-affix-desc').textContent = payload.affix.desc;
+      byId('trial-best').textContent = formatNumber(payload.state.endlessBest);
+    } else {
+      affixBar.hidden = true;
+    }
+    this.trialBoonOverlayEl.hidden = true;
+    this.trialBoonOverlayEl.querySelectorAll<HTMLButtonElement>('button[data-boon]').forEach((button) => { button.disabled = false; });
+    this.trialBoonsEl.hidden = true;
+    byId('trial-result').hidden = true;
+    byId('trial-result').classList.remove('is-defeat');
+    byId<HTMLButtonElement>('trial-skip').hidden = true;
+    byId<HTMLButtonElement>('trial-done').hidden = true;
+    byId<HTMLButtonElement>('trial-retry').hidden = true;
+    byId<HTMLButtonElement>('trial-next').hidden = true;
+    byId<HTMLButtonElement>('trial-endless').hidden = true;
+    byId('trial-tip').textContent = '战策待定：选好战策，再入阵开战。';
+    byId('trial-round').textContent = '战前';
+    this.trialPanelEl.querySelectorAll('.trial-float').forEach((el) => el.remove());
+    this.trialPrepKickerEl.textContent = `${endless ? '无尽祟途' : '镇祟塔'} · 第 ${payload.floorNumber} 层 · 战前择策`;
+    const enemy = payload.floor.enemy;
+    const affixNote = payload.affix ? ` 祟厄「${payload.affix.name}」：${payload.affix.desc}` : '';
+    this.trialPrepSubEl.textContent = `${enemy.name}「${enemy.title}」挡在阵前。${payload.floor.hint}${affixNote}`;
+    this.renderTrialSkillOptions();
+    this.trialPrepOverlayEl.hidden = false;
+    byId<HTMLButtonElement>('trial-prep-start').disabled = false;
+    this.trialPanelEl.hidden = false;
+    this.renderTrialBoons([]);
+  };
+
+  private renderTrialSkillOptions(): void {
+    this.trialPrepOptionsEl.replaceChildren();
+    for (const skill of TRIAL_SKILLS) {
+      const selected = skill.id === this.trialPrepSelection;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `trial-skill${selected ? ' is-selected' : ''}`;
+      button.dataset.skill = skill.id;
+      button.setAttribute('aria-pressed', String(selected));
+      const glyph = document.createElement('span');
+      glyph.className = 'trial-skill-glyph';
+      glyph.setAttribute('aria-hidden', 'true');
+      glyph.textContent = skill.glyph;
+      const info = document.createElement('span');
+      info.className = 'trial-skill-info';
+      const head = document.createElement('span');
+      head.className = 'trial-skill-head';
+      const title = document.createElement('b');
+      title.className = 'trial-skill-title';
+      title.textContent = skill.title;
+      const tagline = document.createElement('em');
+      tagline.className = 'trial-skill-tagline';
+      tagline.textContent = skill.tagline;
+      head.append(title, tagline);
+      const desc = document.createElement('span');
+      desc.className = 'trial-skill-rule';
+      desc.textContent = skill.desc;
+      const trigger = document.createElement('span');
+      trigger.className = 'trial-skill-trigger';
+      trigger.textContent = `触发 · ${skill.trigger}`;
+      info.append(head, desc, trigger);
+      const chosen = document.createElement('span');
+      chosen.className = 'trial-skill-chosen';
+      chosen.textContent = selected ? '已选' : '选此策';
+      button.append(glyph, info, chosen);
+      this.trialPrepOptionsEl.append(button);
+    }
+  }
+
   private onTrialStarted = (payload: TrialStartedPayload): void => {
     window.clearTimeout(this.trialTimer);
     this.trialTimer = 0;
     this.activeTrial = payload;
+    this.activeTrialPrep = null;
+    this.trialPrepOverlayEl.hidden = true;
     this.trialEventIndex = 0;
     this.trialPlaybackDone = false;
+    this.trialSkillTriggers = 0;
     this.trialEventDelay = payload.result.events.length > 32 ? 300 : 420;
     // 首通奖励已经由控制器入账；在这里同步到背后的面板，关掉祟试后即是新进度。
     this.applyState(payload.state, false);
@@ -2255,6 +2387,11 @@ export class Hud {
     }
     this.trialBoonOverlayEl.hidden = true;
     this.renderTrialBoons(payload.boons);
+    const skill = trialSkillById(payload.skillId) ?? TRIAL_SKILLS[0];
+    byId('trial-skill-name').textContent = skill.title;
+    byId('trial-skill-desc').textContent = skill.desc;
+    byId('trial-skill-count').textContent = '尚未触发';
+    byId('trial-skill-bar').classList.remove('is-triggered');
     byId('trial-next').textContent = '下一层';
     this.renderTrialUnit('player', payload.player, payload.result.playerMaxHp);
     this.renderTrialUnit('enemy', payload.enemy, payload.result.enemyMaxHp);
@@ -2361,6 +2498,25 @@ export class Hud {
       this.appendTrialLog(`第${event.round}回合`, event.text, 'phase');
       return;
     }
+    if (event.kind === 'skill') {
+      const skill = trialSkillById(payload.skillId) ?? TRIAL_SKILLS[0];
+      this.trialSkillTriggers += 1;
+      byId('trial-skill-count').textContent = `已触发 ${this.trialSkillTriggers} 次`;
+      byId('trial-skill-bar').classList.add('is-triggered');
+      if (event.damage > 0) {
+        this.flashTrialClass(sourceSide, 'is-acting', 360);
+        this.flashTrialClass(targetSide, 'is-hit', 420);
+        this.spawnTrialFloat(targetSide, `${event.crit ? '暴击 ' : ''}${skill.skillName} -${formatNumber(event.damage)}`, 'skill');
+        audio.playTrialHit(event.crit, true);
+      } else {
+        this.flashTrialClass(sourceSide, 'is-acting', 360);
+        this.spawnTrialFloat(sourceSide, `${skill.skillName} +${formatNumber(event.heal)}`, 'heal');
+        audio.playTrialHit(false, true);
+      }
+      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
+      this.appendTrialLog(`第${event.round}回合`, event.text, 'skill');
+      return;
+    }
     if (event.kind === 'stunned') {
       this.flashTrialClass(sourceSide, 'is-stunned', 360);
       this.spawnTrialFloat(sourceSide, '击晕', 'stun');
@@ -2418,6 +2574,9 @@ export class Hud {
     this.trialTimer = 0;
     this.trialPlaybackDone = true;
     const { result } = payload;
+    this.trialSkillTriggers = result.events.filter((event) => event.kind === 'skill').length;
+    byId('trial-skill-count').textContent = this.trialSkillTriggers > 0 ? `已触发 ${this.trialSkillTriggers} 次` : '尚未触发';
+    byId('trial-skill-bar').classList.toggle('is-triggered', this.trialSkillTriggers > 0);
     this.applyTrialHp(result.playerHp, result.playerMaxHp, result.enemyHp, result.enemyMaxHp);
     byId('trial-round').textContent = result.timedOut ? '劫数已尽' : `第 ${result.rounds} 回合`;
     const resultEl = byId('trial-result');
@@ -2483,18 +2642,22 @@ export class Hud {
 
   private closeTrialPanel(): void {
     const hadActiveTrial = this.activeTrial !== null;
+    const hadPrep = this.activeTrialPrep !== null;
     window.clearTimeout(this.trialTimer);
     this.trialTimer = 0;
     this.activeTrial = null;
+    this.activeTrialPrep = null;
     this.trialEventIndex = 0;
     this.trialPlaybackDone = false;
+    this.trialSkillTriggers = 0;
     this.trialPanelEl.hidden = true;
     this.trialBoonOverlayEl.hidden = true;
+    this.trialPrepOverlayEl.hidden = true;
     this.releaseFocus();
     this.trialPanelEl.querySelectorAll('.trial-float').forEach((el) => el.remove());
     byId('trial-result').hidden = true;
     byId('trial-endless').hidden = true;
-    if (hadActiveTrial) bus.emit(EVENTS.uiTrialClosed);
+    if (hadActiveTrial || hadPrep) bus.emit(EVENTS.uiTrialClosed);
   }
 
   private retryTrial(): void {

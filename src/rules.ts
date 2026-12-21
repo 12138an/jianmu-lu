@@ -600,7 +600,7 @@ export const TRIAL_CRIT_MULTIPLIER = 1.6;
 export const TRIAL_MAX_TURNS = 60;
 
 export type TrialActor = 'player' | 'enemy';
-export type TrialEventKind = 'attack' | 'combo' | 'counter' | 'dodge' | 'stunned' | 'phase';
+export type TrialEventKind = 'attack' | 'combo' | 'counter' | 'dodge' | 'stunned' | 'phase' | 'skill';
 
 export interface TrialUnit {
   name: string;
@@ -845,6 +845,36 @@ export function endlessFloorDef(floorNumber: number): TrialFloorDef {
 }
 
 /** 祟试层间三选一：只在本次祟途临时生效的小祝福，关闭/重开祟试或重试即清空。 */
+export type TrialSkillId = 'sunder' | 'renewal' | 'aegis';
+export interface TrialSkillDef {
+  id: TrialSkillId;
+  glyph: string;
+  name: string;
+  skillName: string;
+  title: string;
+  tagline: string;
+  desc: string;
+  trigger: string;
+}
+/** 战前择一战策；三策一攻、一生、一守，效果每场战斗独立触发。 */
+export const TRIAL_SKILLS: readonly TrialSkillDef[] = [
+  {
+    id: 'sunder', glyph: '裂', name: '破军', skillName: '裂空斩', title: '破军 · 裂空斩', tagline: '以攻代守',
+    desc: '每第 3 次出手追加一式裂空斩：无视闪避，造成 85% 攻击伤害。', trigger: '每第 3 次出手',
+  },
+  {
+    id: 'renewal', glyph: '生', name: '回春', skillName: '青囊诀', title: '回春 · 青囊诀', tagline: '绝处生息',
+    desc: '首次气血降至一半以下时，青囊自启：回复 24% 最大气血（每场一次）。', trigger: '首次气血 ≤50% 时',
+  },
+  {
+    id: 'aegis', glyph: '镇', name: '镇岳', skillName: '镇岳印', title: '镇岳 · 镇岳印', tagline: '向死而生',
+    desc: '首次受到致命伤害时，镇岳印护体：保留生机并回复 18% 最大气血（每场一次）。', trigger: '首次致命伤时',
+  },
+];
+export function trialSkillById(id: string): TrialSkillDef | undefined {
+  return TRIAL_SKILLS.find((skill) => skill.id === id);
+}
+
 export type TrialBoonId = 'edge' | 'guard' | 'wind';
 export interface TrialBoonDef {
   id: TrialBoonId;
@@ -1243,6 +1273,7 @@ export function simulateTrial(
   enemy: TrialUnit,
   rand: () => number = Math.random,
   boss?: TrialBossDef,
+  skillId: TrialSkillId = 'sunder',
 ): TrialResult {
   const p: ItemStats = { ...player.stats };
   const e: ItemStats = { ...enemy.stats };
@@ -1255,6 +1286,9 @@ export function simulateTrial(
   let turns = 0;
   let enemyTurns = 0;
   let bossEnraged = false;
+  let playerActions = 0;
+  let renewalUsed = false;
+  let aegisUsed = false;
 
   const other = (who: TrialActor): TrialActor => (who === 'player' ? 'enemy' : 'player');
   const statOf = (who: TrialActor): ItemStats => (who === 'player' ? p : e);
@@ -1289,12 +1323,12 @@ export function simulateTrial(
     Math.max(1, Math.round((Math.max(0, attack) * 1000) / (1000 + Math.max(0, defense))));
 
   /** 返回是否命中（闪避时 false）。 */
-  const dealHit = (source: TrialActor, kind: 'attack' | 'combo' | 'counter', heavy = false, powerMultiplier = 1): boolean => {
+  const dealHit = (source: TrialActor, kind: 'attack' | 'combo' | 'counter' | 'skill', heavy = false, powerMultiplier = 1, ignoreDodge = false): boolean => {
     const target = other(source);
     const attacker = statOf(source);
     const defender = statOf(target);
     const dodgeChance = Math.min(0.8, Math.max(0, defender.dodge));
-    if (dodgeChance > 0 && rand() < dodgeChance) {
+    if (!ignoreDodge && dodgeChance > 0 && rand() < dodgeChance) {
       push(source, target, 'dodge', 0, false, 0, false, `${nameOf(source)}出手，${nameOf(target)}闪开了`);
       return false;
     }
@@ -1330,6 +1364,7 @@ export function simulateTrial(
     let text: string;
     if (kind === 'combo') text = `连击！${nameOf(source)}再击，${nameOf(target)}受到 ${damage} 点伤害`;
     else if (kind === 'counter') text = `${nameOf(source)}反击，${nameOf(target)}受到 ${damage} 点伤害`;
+    else if (kind === 'skill') text = `战技·裂空斩！${nameOf(source)}破空一击，${nameOf(target)}受到 ${damage} 点伤害${crit ? '（暴击）' : ''}`;
     else text = crit
       ? `${nameOf(source)}暴击！${nameOf(target)}受到 ${damage} 点伤害`
       : `${nameOf(source)}出手，${nameOf(target)}受到 ${damage} 点伤害`;
@@ -1337,6 +1372,18 @@ export function simulateTrial(
     if (targetStunned) text += '，击晕！';
     if (heal > 0) text += `，吸血 +${heal}`;
     push(source, target, kind, damage, crit, heal, targetStunned, text);
+    // 战策·回春/镇岳在承伤后立即响应（每场一次）；裂空斩在 takeTurn 中按出手次数追加。
+    if (target === 'player' && skillId === 'aegis' && !aegisUsed && playerHp <= 0) {
+      aegisUsed = true;
+      const saved = Math.max(1, Math.min(playerMaxHp, Math.round(playerMaxHp * 0.18)));
+      playerHp = saved;
+      push('player', 'player', 'skill', 0, false, saved, false, `战技·镇岳印！${player.name}于绝境中撑住，回复 ${saved} 点气血`);
+    } else if (target === 'player' && skillId === 'renewal' && !renewalUsed && playerHp > 0 && playerHp <= playerMaxHp * 0.5) {
+      renewalUsed = true;
+      const healed = Math.max(1, Math.min(playerMaxHp - playerHp, Math.round(playerMaxHp * 0.24)));
+      playerHp += healed;
+      push('player', 'player', 'skill', 0, false, healed, false, `战技·青囊诀！青囊自启，${player.name}回复 ${healed} 点气血`);
+    }
     return true;
   };
 
@@ -1345,6 +1392,7 @@ export function simulateTrial(
     const attacker = statOf(who);
     const defender = statOf(target);
     if (who === 'enemy') enemyTurns += 1;
+    if (who === 'player') playerActions += 1;
     const heavy = who === 'enemy' && Boolean(boss) && enemyTurns % (boss?.heavyEvery ?? 3) === 0;
     const mainLanded = dealHit(who, 'attack', heavy, heavy ? (boss?.heavyMultiplier ?? 1) : 1);
     const targetAliveAfterMain = (target === 'player' ? playerHp : enemyHp) > 0;
@@ -1358,6 +1406,10 @@ export function simulateTrial(
     if (mainLanded && targetAlive) {
       const comboChance = Math.min(0.8, Math.max(0, attacker.combo));
       if (comboChance > 0 && rand() < comboChance) dealHit(who, 'combo');
+    }
+
+    if (who === 'player' && skillId === 'sunder' && playerActions % 3 === 0 && playerHp > 0 && enemyHp > 0) {
+      dealHit('player', 'skill', false, 0.85, true);
     }
 
   };
@@ -1477,6 +1529,8 @@ export interface GameState {
   relicCodex: number[];
   /** 异闻录三个分卷的领取位掩码（法相图录 / 祟影异闻 / 遗物图录）。 */
   codexClaimedMask: number;
+  /** 战策：每场祟试前可重新选择；sunder 破军 / renewal 回春 / aegis 镇岳。 */
+  trialSkill: TrialSkillId;
   /** 当前境界已积累的修为（封顶在当前境界的 requiredCultivation）。 */
   cultivation: number;
   /** 剩余砍树次数（桃露）；每次砍树消耗 1。 */
@@ -1657,6 +1711,7 @@ export function createInitialState(): GameState {
     evolutionSeenMask: 0,
     relicCodex: Array.from({ length: RELIC_CODEX_SIZE }, () => -1),
     codexClaimedMask: 0,
+    trialSkill: 'sunder',
     cultivation: 0,
     chopCharges: CHOP_CHARGE_INITIAL,
     chopChargeAt: Date.now(),
@@ -2045,6 +2100,7 @@ function parseSave(raw: unknown): GameState | null {
     evolutionSeenMask: clampInt(raw.evolutionSeenMask, 0, EVOLUTION_SEEN_MASK_MAX, 0),
     relicCodex,
     codexClaimedMask: clampInt(raw.codexClaimedMask, 0, (1 << CODEX_SECTIONS.length) - 1, 0),
+    trialSkill: raw.trialSkill === 'renewal' || raw.trialSkill === 'aegis' || raw.trialSkill === 'sunder' ? raw.trialSkill : 'sunder',
     cultivation,
     // 旧存档没有桃露字段：第一次升级到本版时补满 30 次；已领晨露日期默认未领。
     chopCharges: typeof raw.chopCharges === 'number'

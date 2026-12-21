@@ -1,6 +1,6 @@
 # 《建木录》成长与节奏设计
 
-> 状态：v0.23 / 应用版 v0.3.0（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + Android WebView 应用 / GitHub Pages / 检查更新 + 行记目标 21 条 + 无尽祟途 + 境界法相三途（整身模型12张） + 异闻录三卷图鉴（法相12 / 祟影18 / 遗物48，分卷奖励） + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
+> 状态：v0.24 / 应用版 v0.3.0（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + Android WebView 应用 / GitHub Pages / 检查更新 + 行记目标 21 条 + 无尽祟途 + 境界法相三途（整身模型12张） + 异闻录三卷图鉴（法相12 / 祟影18 / 遗物48，分卷奖励） + 战前择策三战策（破军/回春/镇岳，战中战技） + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
 > 目标：让玩家在“叩木 → 得物 → 变强 → 解锁新东西 → 再叩木”的循环里，持续感到自己在成长；节奏循序渐进，不靠付费、打卡或数值墙拖时间。
 > 适用范围：单人桌面游戏。无联网、无账号、无内购、无广告、无 PVP。
 > 长期产品蓝本：《寻道大千》。后续界面布局、信息层级、属性结构与成长玩法的完善默认以它为参照，不用再次提醒；只借鉴结构与节奏，数值、命名、素材与视觉仍原创。
@@ -511,6 +511,18 @@
 - UI/样式：`Hud.ts` 改双页签 chrome（#journey-seal/kicker/title、#journey-goals-view、#codex-view、#codex-lightbox）；渲染函数 renderCodexView / renderEvolutionCodex / renderShadowCodex / renderRelicCodex；桌面法相按道途分组 4 列、遗物 4 列×12 行、祟影 2 列；≤700px 法相 2 列/组、遗物 2 列、祟影单列、页签换行、claim 全宽；样式 `.journey-view-tabs`、`.codex-*` 与 lightbox。
 - 验收：smoke 新增独立 codexContext 与 codexMobileContext（390×844）。验证新档三卷 0/12、0/18、0/48与全锁；forceDrop(1) → relicCodex 1 格、1/48、遗物页 1 格点亮；debugSetCultivation verdant realm2/8 → 1/4 阶，转 lunar realm8 → 8 阶；完整状态 12/18/48、claim 启用；lightbox src evolution_lunar_4、标题归月道果、描述满月星河与每趟祟试开局、Escape 只关大图；逐卷领取 mask 0→1→3→7、essence +340、按钮已领 disabled；reload 保留；切回行记恢复。mobile：3 tabs + 12 evo cards 在390内、scrollWidth<=390/viewOverflow<=1，tap切祟影18/遗物48，开大图与×关闭，无 pageerror。summary codexTest；截图 m0-38..42。
 
+
+### 4.24 战斗玩法：战策与战技（2026-12-21）
+
+- 痛点：祟试此前是「点开→看全自动演出→收奖励」，虽有自动战斗的暴击/连击/反击/闪避/击晕/吸血与层间吉签，但玩家在每场战斗前/中没有决策；战斗看起来只是一条固定播片。
+- 方案：新增「战前择策 + 战中战技」。每场开打前先看敌方情报并三选一战策，战中自动按所选战策触发战技；三策分攻/生/守，各有明确触发条件与一次性/节奏型收益。
+- 三策：破军·裂空斩（sunder，每第 3 次实际出手追加 85% 攻击伤害，无视闪避、可暴击可吸血、不触发连击，被击晕回合不计）；回春·青囊诀（renewal，首次气血≤50% 且仍存活时立即回 24% 最大气血，每场一次）；镇岳·镇岳印（aegis，首次致命伤时回复 18% 最大气血并继续活着，每场一次，之后仍可正常败北）。默认新档破军，选择持久化在 state.trialSkill（存档 v6 新字段，旧档默认破军）。
+- 流程：`onStartTrial` 先 setup mode/floor/boons，再按 `autoStartTrial` 分叉：正式 false→trialActive=true/trialPrepReady=true→emitTrialPrep (TrialPreparedPayload 只做预览) → HUD #trial-prep-overlay；点战策卡本地切换选中态（不落盘），点入阵开战 emit uiBeginTrial(id) → controller onBeginTrial 校验并写 state.trialSkill → 原 startTrialNow() 模拟/结算。每层胜利→三签选择后 onChooseTrialBoon 重置 lastTrialCanContinue，再次进入战前择策；失败重试/无尽下一层同样。暂退/关闭则 onTrialClosed 清状态。旧回归设 autoStartTrial=true 跳过择策（waitForGame 默认；正式默认 false）。
+- 模拟：simulateTrial 增第5可选参 skillId 默认 sunder；TrialEventKind 增 skill；战技作为独立事件进 events（带文本/伤害/回血/双血）。破军在 takeTurn 玩家动作计数%3===0 后 dealHit('player','skill',...,0.85,true)（ignoreDodge=true）；回春/镇岳在 dealHit 承受伤害后响应（回春须>0且≤50%；镇岳在气血≤0时回复18%并保留后续流程）；每场仅一次的状态 renewalUsed/aegisUsed。战策不会改变对方/Boss/祟厄/吉签/法相既有逻辑。
+- HUD/表现：战斗面板顶部新增战策条（战策名、说明、尚未触发/已触发N次）；kind=skill 时金色/绿色战技飘字（裂空斩 -N、青囊诀/镇岳印 +N）、战技日志行 trial-log-line--skill、专属音效（沿用 playTrialHit）、血条与血量同步；finishTrialPlayback 与跳过时按 events 重算触发数。战前页 #trial-prep-overlay 显示层数/敌方/关卡提示/无尽祟厄；三张 .trial-skill 卡显示 glyph、战策·战技名、tagline、说明、触发条件、已选/选此策；暂退 #trial-prep-cancel 与入阵开战 #trial-prep-start；桌面三列，手机 ≤700px 单列全在 390×844 内。
+- 自动验收 battleContext/sunderContext/aegisContext/battleMobileContext：战前 3 卡默认破军、未触发 trial-started；选回春入阵→真实青囊诀回复36点气血（150→102→结算60）与 skill 日志/飘字/计数、skip 后仍显示已触发1次；刷新后 prep 仍选回春、暂退可关。强器装破军首层每第3击裂空斩胜利→择签→第2层再 prep 且保留破军。towerCleared=5 普通器装进第6层选镇岳→镇岳印首次致命伤回27点血并存活→结算显示触发1次。手机战前 sheet/3卡/暂退/入阵均不横向溢出且触屏选回春入阵、skip、关闭。summary battleTest 全 true；旧全量 smoke 以 autoStartTrial=true 继续通过；新增截图 m0-43..46。
+- 平衡/定位：三策强度各有场景：破军给长线输出/对高闪避敌人稳定补伤；回春给中血线的容错；镇岳给高爆发层的保命（不能防御重复致命）。它们不替代装备、法相、吉签与操作/词缀，只是把「战前判断」与「战中反馈」补上；后续可再加更多战策或让战策有解锁条件，但先保持三策全开放、每场可重选。
+
 ---
 
 ## 5. 中后期系统设计
@@ -659,6 +671,7 @@
 - [x] 境界法相三途（青木/赤霄/玄月）：结丹自动择道（首次免费，转修灵髓48），四阶随境界成长；每途独立战斗被动+开局吉签；角色外观逐阶更帅（灵环/三翼肩甲/四翼披风/五翼三重神环；青木叶翼枝角、赤霄焰羽焰角金冠、玄月月牙星羽），头像印字与法相称号联动；evolutionPath持久化；smoke/手机验证，截图 m0-32..m0-37。
 - [x] 整身进化模型替换（用户反馈后）：12张独立整身透明立绘（3道途×4阶，AI Horde Z-Image-Turbo生成、本地去底裁切），从少年→青年→法相→神君的完整新造型；ChopScene改真实 hero.setTexture + 自适应缩放，删除原叠层；新增 evolutionModelKey；smoke 验证纹理 key 与reload；文档/截图更新，上线。
 - [x] 异闻录·图鉴收集（v0.3.0 后续）：行记面板双页签，三卷（法相图录12整身模型卡+click大图、祟影异闻18条原创异闻、遗物图录48格最高品质）；evolutionSeenMask/relicCodex/codexClaimedMask 存档 v6 兼容；分卷集齐奖励 灵髓+340/桃露共12上限；smoke/codexContext+codexMobileContext全通过；截图 m0-38..42，已上线。
+- [x] 战斗玩法·战策与战技（v0.3.0 后续）：每场战前择一（破军·裂空斩/回春·青囊诀/镇岳·镇岳印），战中 skill 事件、战策条计数、飘字/日志/音效/血条联动；trialSkill 存档 v6；塔层续层/重试/无尽重入均可重择；正式路径不再直接开打，旧回归 autoStartTrial 兼容；battleTest 全通过，截图 m0-43..46，已上线。
 - [x] 12 个部位与 9 档品质都能出现（调试面板可强制高品质方便验证）。
 - [x] 换装、分解灵髓、道行滚动正确；刷新后进度保留（本地存档）。
 - [x] 顶部栏清楚显示道行、桃露余量、灵髓、已叩、已得；树根处显示年轮/掉率、根脉阶位与下一阶解锁；主界面下方显示十二器与最近所得。

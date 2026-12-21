@@ -148,6 +148,7 @@ async function waitForGame(page) {
     controller?.setAutoResolveDropChoice?.(true);
     controller?.setLegacyDropTiming?.(true);
     controller?.setUnlimitedChopCharges?.(true);
+    controller?.setAutoStartTrial?.(true);
   });
   return guideAutoOpened;
 }
@@ -1893,6 +1894,7 @@ try {
   await endlessPage.reload({ waitUntil: 'networkidle', timeout: 30000 });
   await endlessPage.waitForFunction(() => Boolean(window.__JIANMU?.game?.isBooted), undefined, { timeout: 30000 });
   await endlessPage.waitForTimeout(300);
+  await endlessPage.evaluate(() => window.__JIANMU.controller.setAutoStartTrial(true));
   const afterEndlessReload = await gameState(endlessPage);
   check(afterEndlessReload.state.endlessBest === 16 && afterEndlessReload.state.towerCleared === 10, '无尽最高层纪录应在刷新后保留');
   check((await endlessPage.locator('#trial-btn').getAttribute('title')).includes('无尽祟途') && (await endlessPage.locator('#trial-btn').getAttribute('title')).includes('最高 16 层'), '通关祟试入口提示应显示已解锁无尽与最高纪录');
@@ -2415,6 +2417,258 @@ try {
     mobileTabs: 3,
   };
 
+  // —— 战策：战前择策（破军/回春/镇岳）、战中战技日志、跨层重择、存档记忆与手机布局 ——
+  let battleRenewalTriggered = false;
+  let battleSunderTriggered = false;
+  let battleAegisTriggered = false;
+  let battleNextFloorPrepared = false;
+  let battleSkillPersisted = false;
+  let battleMobileFit = false;
+  let battlePrepOptions = 0;
+
+  const attachBattleLogs = async (page) => page.evaluate(() => {
+    window.__battleLogs = [];
+    window.__prepLogs = [];
+    window.__JIANMU.bus.on('trial-prepared', (payload) => {
+      window.__prepLogs.push({ floor: payload.floorNumber, skillId: payload.skillId, mode: payload.mode, enemy: payload.floor.enemy.name });
+    });
+    window.__JIANMU.bus.on('trial-started', (payload) => {
+      window.__battleLogs.push({
+        floor: payload.floorNumber, skillId: payload.skillId, mode: payload.mode,
+        victory: payload.result.victory, rounds: payload.result.rounds,
+        skillEvents: payload.result.events.filter((event) => event.kind === 'skill').map((event) => ({
+          round: event.round, text: event.text, damage: event.damage, heal: event.heal, hpPlayer: event.hpPlayer,
+        })),
+      });
+    });
+  });
+
+  // 1) 新玩家正式路径：点祟试先开战前择策；选回春开打，实战触发青囊诀并回血。
+  const battleContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const battlePage = await battleContext.newPage();
+  const battleErrors = [];
+  battlePage.on('pageerror', (error) => battleErrors.push(`pageerror: ${error.message}`));
+  await battlePage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(battlePage);
+  await battlePage.evaluate(() => window.__JIANMU.controller.setAutoStartTrial(false));
+  await attachBattleLogs(battlePage);
+  await battlePage.locator('#trial-btn').click();
+  await battlePage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await battlePage.waitForTimeout(260);
+  const battlePrep = await battlePage.evaluate(() => ({
+    panel: !document.getElementById('trial-panel').hidden,
+    prepHidden: document.getElementById('trial-prep-overlay').hidden,
+    title: document.getElementById('trial-prep-kicker')?.textContent ?? '',
+    sub: document.getElementById('trial-prep-sub')?.textContent ?? '',
+    options: [...document.querySelectorAll('.trial-skill')].map((el) => ({ id: el.getAttribute('data-skill'), text: el.textContent ?? '', selected: el.classList.contains('is-selected') })),
+    prepLogs: window.__prepLogs,
+    battleLogs: window.__battleLogs,
+    resultHidden: document.getElementById('trial-result').hidden,
+  }));
+  battlePrepOptions = battlePrep.options.length;
+  check(battlePrep.panel && !battlePrep.prepHidden && battlePrep.options.length === 3 && battlePrep.battleLogs.length === 0, '正式点祟试应先进入战前择策，不直接模拟战斗');
+  check(battlePrep.options[0]?.id === 'sunder' && battlePrep.options[0]?.selected && battlePrep.options.some((option) => option.id === 'renewal') && battlePrep.options.some((option) => option.id === 'aegis'), '新档战前应有三张战策卡，默认选中破军');
+  check(battlePrep.title.includes('第 1 层') && battlePrep.sub.includes('窃叶魇') && battlePrep.prepLogs.length === 1 && battlePrep.prepLogs[0].skillId === 'sunder', '战前页面应显示敌方情报与当前战策，且尚未开始战斗');
+  await battlePage.screenshot({ path: join(shots, 'm0-43-trial-prep.png') });
+  await battlePage.locator('.trial-skill[data-skill="renewal"]').click();
+  await battlePage.waitForTimeout(120);
+  check(await battlePage.locator('.trial-skill.is-selected[data-skill="renewal"]').count() === 1, '点选回春战策后选中态应切到青囊诀');
+  await battlePage.locator('#trial-prep-start').click();
+  await battlePage.waitForFunction(() => window.__battleLogs.length === 1, undefined, { timeout: 2500 });
+  await battlePage.waitForSelector('#trial-skill-bar.is-triggered', { timeout: 12000 });
+  await battlePage.waitForTimeout(120);
+  const battleRenewal = await battlePage.evaluate(() => ({
+    log: window.__battleLogs[0],
+    prepHidden: document.getElementById('trial-prep-overlay').hidden,
+    skillName: document.getElementById('trial-skill-name')?.textContent ?? '',
+    skillDesc: document.getElementById('trial-skill-desc')?.textContent ?? '',
+    skillCount: document.getElementById('trial-skill-count')?.textContent ?? '',
+    stateSkill: window.__JIANMU.controller.state.trialSkill,
+    float: [...document.querySelectorAll('#trial-player-side .trial-float')].map((el) => el.textContent ?? ''),
+    logLines: [...document.querySelectorAll('.trial-log-line')].map((el) => el.className + '|' + (el.textContent ?? '')),
+  }));
+  const renewalSkillEvent = battleRenewal.log.skillEvents.find((event) => event.heal > 0 && event.text.includes('青囊诀'));
+  battleRenewalTriggered = Boolean(renewalSkillEvent) && battleRenewal.log.skillId === 'renewal';
+  check(battleRenewal.prepHidden && battleRenewal.log.skillId === 'renewal' && battleRenewal.stateSkill === 'renewal', '择回春后入阵应隐藏战前页，按所选战策模拟并保存 trialSkill=renewal');
+  check(Boolean(renewalSkillEvent) && renewalSkillEvent?.heal > 0 && renewalSkillEvent?.text.includes('青囊诀'), '回春战策在实战中低于半血应触发青囊诀并回血');
+  check(
+    battleRenewal.skillName.includes('回春') && battleRenewal.skillDesc.includes('24%') && battleRenewal.skillCount.includes('已触发')
+      && battleRenewal.logLines.some((line) => line.includes('trial-log-line--skill') && line.includes('青囊诀'))
+      && battleRenewal.float.some((text) => text.includes('青囊诀')),
+    '战中战策条应显示回春、战技说明与触发次数，并写入战技日志、飘出回血战技飘字',
+  );
+  await battlePage.screenshot({ path: join(shots, 'm0-44-trial-skill-battle.png') });
+  await battlePage.locator('#trial-skip').click();
+  await battlePage.waitForSelector('#trial-result:not([hidden])', { timeout: 2000 });
+  const battleRenewalResult = await battlePage.evaluate(() => ({
+    count: document.getElementById('trial-skill-count')?.textContent ?? '',
+    triggered: document.getElementById('trial-skill-bar')?.classList.contains('is-triggered'),
+    stateSkill: window.__JIANMU.controller.state.trialSkill,
+  }));
+  check(battleRenewalResult.triggered && battleRenewalResult.count === `已触发 ${battleRenewal.log.skillEvents.length} 次`, '跳过演出后战策条仍应显示本场战技触发次数');
+  await battlePage.locator('#trial-close').click();
+  await battlePage.waitForTimeout(140);
+  await battlePage.reload({ waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(battlePage);
+  await battlePage.evaluate(() => window.__JIANMU.controller.setAutoStartTrial(false));
+  await attachBattleLogs(battlePage);
+  await battlePage.locator('#trial-btn').click();
+  await battlePage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await battlePage.waitForTimeout(160);
+  const battlePersistedPrep = await battlePage.evaluate(() => ({
+    stateSkill: window.__JIANMU.controller.state.trialSkill,
+    selected: document.querySelector('.trial-skill.is-selected')?.getAttribute('data-skill'),
+    prepLogs: window.__prepLogs,
+  }));
+  battleSkillPersisted = battlePersistedPrep.stateSkill === 'renewal' && battlePersistedPrep.selected === 'renewal' && battlePersistedPrep.prepLogs[0]?.skillId === 'renewal';
+  check(battleSkillPersisted, '刷新后战前择策应记住上次选择的回春·青囊诀');
+  await battlePage.locator('#trial-prep-cancel').click();
+  await battlePage.waitForTimeout(140);
+  check(await battlePage.locator('#trial-panel').isHidden(), '战前择策阶段点「暂退」应能正常取消并关闭祟试');
+  check(battleErrors.length === 0, `战策/回春流程不应有页面错误：${battleErrors.join(' | ')}`);
+  await battleContext.close();
+
+  // 2) 破军：强器装保证首层胜利，每第3次出手的裂空斩应出现并可续到下一层再择策。
+  const sunderContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const sunderPage = await sunderContext.newPage();
+  const sunderErrors = [];
+  sunderPage.on('pageerror', (error) => sunderErrors.push(`pageerror: ${error.message}`));
+  await sunderPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(sunderPage);
+  await sunderPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.setAutoStartTrial(false);
+    c.state.equipped = Array.from({ length: 12 }, (_, index) => index === 0 ? {
+      id: 'sunder-test-blade', slotId: 0, qualityIndex: 1, name: '试炼·断祟刃', power: 300, rune: 'crit',
+      stats: { attack: 32, hp: 10000, defense: 200, agility: 100, combo: 0, crit: 0, stun: 0, dodge: 0, lifesteal: 0, counter: 0 }, locked: false,
+    } : null);
+    c.state.tempers = Array.from({ length: 12 }, () => 0);
+    c.saveNow();
+    c.emitState('charges');
+  });
+  await attachBattleLogs(sunderPage);
+  await sunderPage.locator('#trial-btn').click();
+  await sunderPage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await sunderPage.locator('#trial-prep-start').click();
+  await sunderPage.waitForFunction(() => window.__battleLogs.length === 1, undefined, { timeout: 2500 });
+  const sunderLog = await sunderPage.evaluate(() => window.__battleLogs[0]);
+  const sunderFirst = sunderLog.skillEvents.find((event) => event.text.includes('裂空斩') && event.damage > 0);
+  battleSunderTriggered = Boolean(sunderFirst) && sunderLog.skillId === 'sunder' && sunderLog.victory;
+  check(Boolean(sunderFirst) && sunderLog.skillId === 'sunder' && sunderLog.victory, '破军战策应在每第3次出手追加无视闪避的裂空斩并拿到首胜');
+  await sunderPage.waitForSelector('#trial-skip:not([hidden])', { timeout: 2000 });
+  await sunderPage.locator('#trial-skip').click();
+  await sunderPage.waitForSelector('#trial-result:not([hidden])', { timeout: 2500 });
+  await sunderPage.locator('#trial-next').click();
+  await sunderPage.waitForSelector('#trial-boon-overlay:not([hidden])', { timeout: 1500 });
+  await sunderPage.locator('button[data-boon]').first().click();
+  await sunderPage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await sunderPage.waitForTimeout(200);
+  const sunderNextPrep = await sunderPage.evaluate(() => ({
+    prepLogs: window.__prepLogs,
+    selected: document.querySelector('.trial-skill.is-selected')?.getAttribute('data-skill'),
+    kicker: document.getElementById('trial-prep-kicker')?.textContent ?? '',
+    floorLabel: document.getElementById('trial-floor-label')?.textContent ?? '',
+  }));
+  battleNextFloorPrepared = sunderNextPrep.prepLogs.length === 2 && sunderNextPrep.prepLogs[1]?.floor === 2 && sunderNextPrep.prepLogs[1]?.skillId === 'sunder' && sunderNextPrep.selected === 'sunder';
+  check(battleNextFloorPrepared && sunderNextPrep.kicker.includes('第 2 层'), '塔层获胜择签后下一层应再次打开战前择策，沿用上次破军并显示第 2 层');
+  await sunderPage.locator('#trial-prep-cancel').click();
+  await sunderPage.waitForTimeout(120);
+  check(sunderErrors.length === 0, `破军/续层战策流程不应有页面错误：${sunderErrors.join(' | ')}`);
+  await sunderContext.close();
+
+  // 3) 镇岳：弱点器装进第6层，首次致命伤应触发镇岳印回血（随后可正常败北/重试）。
+  const aegisContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const aegisPage = await aegisContext.newPage();
+  const aegisErrors = [];
+  aegisPage.on('pageerror', (error) => aegisErrors.push(`pageerror: ${error.message}`));
+  await aegisPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(aegisPage);
+  await aegisPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.setAutoStartTrial(false);
+    c.state.towerCleared = 5;
+    c.saveNow();
+    c.emitState('charges');
+  });
+  await attachBattleLogs(aegisPage);
+  await aegisPage.locator('#trial-btn').click();
+  await aegisPage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await aegisPage.locator('.trial-skill[data-skill="aegis"]').click();
+  await aegisPage.locator('#trial-prep-start').click();
+  await aegisPage.waitForFunction(() => window.__battleLogs.length === 1, undefined, { timeout: 2500 });
+  const aegisLog = await aegisPage.evaluate(() => window.__battleLogs[0]);
+  const aegisEvent = aegisLog.skillEvents.find((event) => event.text.includes('镇岳印') && event.heal > 0);
+  battleAegisTriggered = Boolean(aegisEvent) && aegisLog.skillId === 'aegis';
+  check(battleAegisTriggered && aegisLog.floor === 6 && aegisEvent?.hpPlayer > 0, '镇岳战策在首次致命伤时应触发镇岳印，回复气血并继续存活');
+  await aegisPage.waitForSelector('#trial-skip:not([hidden])', { timeout: 2000 });
+  await aegisPage.locator('#trial-skip').click();
+  await aegisPage.waitForSelector('#trial-result:not([hidden])', { timeout: 2500 });
+  const aegisResult = await aegisPage.evaluate(() => ({
+    count: document.getElementById('trial-skill-count')?.textContent ?? '',
+    skillName: document.getElementById('trial-skill-name')?.textContent ?? '',
+  }));
+  check(aegisResult.skillName.includes('镇岳') && aegisResult.count === `已触发 ${aegisLog.skillEvents.length} 次`, '镇岳战斗结算时应保留镇岳印触发次数');
+  await aegisPage.screenshot({ path: join(shots, 'm0-45-trial-aegis.png') });
+  await aegisPage.locator('#trial-close').click();
+  await aegisPage.waitForTimeout(120);
+  check(aegisErrors.length === 0, `镇岳战策流程不应有页面错误：${aegisErrors.join(' | ')}`);
+  await aegisContext.close();
+
+  // 4) 手机战前择策：三张战策卡、入阵按钮在 390×844 内，可触屏选回春并开打。
+  const battleMobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+  const battleMobilePage = await battleMobileContext.newPage();
+  const battleMobileErrors = [];
+  battleMobilePage.on('pageerror', (error) => battleMobileErrors.push(`pageerror: ${error.message}`));
+  await battleMobilePage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(battleMobilePage);
+  await battleMobilePage.evaluate(() => window.__JIANMU.controller.setAutoStartTrial(false));
+  await attachBattleLogs(battleMobilePage);
+  await battleMobilePage.locator('#trial-btn').tap();
+  await battleMobilePage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await battleMobilePage.waitForTimeout(250);
+  const battleMobilePrep = await battleMobilePage.evaluate(() => {
+    const sheet = document.querySelector('.trial-prep-sheet');
+    const start = document.getElementById('trial-prep-start').getBoundingClientRect();
+    return {
+      width: document.documentElement.scrollWidth,
+      sheetOverflow: sheet.scrollWidth - sheet.clientWidth,
+      cards: [...document.querySelectorAll('.trial-skill')].map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, text: el.textContent ?? '' }; }),
+      start: { left: start.left, right: start.right, top: start.top, bottom: start.bottom },
+    };
+  });
+  battleMobileFit = battleMobilePrep.width <= 390 && battleMobilePrep.sheetOverflow <= 1 && battleMobilePrep.cards.length === 3 && battleMobilePrep.cards.every((card) => card.left >= 0 && card.right <= 390) && battleMobilePrep.start.left >= 0 && battleMobilePrep.start.right <= 390 && battleMobilePrep.start.bottom <= 844;
+  check(battleMobileFit, '手机战前择策三张卡、按钮应在 390×844 内且不横向溢出');
+  await battleMobilePage.screenshot({ path: join(shots, 'm0-46-mobile-trial-prep.png') });
+  await battleMobilePage.locator('.trial-skill[data-skill="renewal"]').tap();
+  await battleMobilePage.waitForTimeout(140);
+  check(await battleMobilePage.locator('.trial-skill.is-selected[data-skill="renewal"]').count() === 1, '手机点击回春卡后应切换选中态');
+  await battleMobilePage.locator('#trial-prep-start').tap();
+  await battleMobilePage.waitForFunction(() => window.__battleLogs.length === 1, undefined, { timeout: 2500 });
+  const battleMobileStarted = await battleMobilePage.evaluate(() => ({
+    prepHidden: document.getElementById('trial-prep-overlay').hidden,
+    skillName: document.getElementById('trial-skill-name')?.textContent ?? '',
+    stateSkill: window.__JIANMU.controller.state.trialSkill,
+  }));
+  check(battleMobileStarted.prepHidden && battleMobileStarted.skillName.includes('回春') && battleMobileStarted.stateSkill === 'renewal', '手机点入阵开战应以回春战策进入战斗');
+  await battleMobilePage.waitForSelector('#trial-skip:not([hidden])', { timeout: 2000 });
+  await battleMobilePage.locator('#trial-skip').tap();
+  await battleMobilePage.waitForSelector('#trial-result:not([hidden])', { timeout: 2500 });
+  await battleMobilePage.locator('#trial-close').tap();
+  await battleMobilePage.waitForTimeout(140);
+  check(await battleMobilePage.locator('#trial-panel').isHidden(), '手机战斗后点 × 应能关闭祟试');
+  check(battleMobileErrors.length === 0, `手机战策流程不应有页面错误：${battleMobileErrors.join(' | ')}`);
+  await battleMobileContext.close();
+
+  const battleTest = {
+    prepOptions: battlePrepOptions,
+    renewalTriggered: battleRenewalTriggered,
+    sunderTriggered: battleSunderTriggered,
+    aegisTriggered: battleAegisTriggered,
+    nextFloorPrepared: battleNextFloorPrepared,
+    skillPersisted: battleSkillPersisted,
+    mobileFit: battleMobileFit,
+  };
+
   // v2 → v6：旧存档缺 tempers、器纹与属性，读入补默认并写回 v6，不丢进度。
   const migrationContext = await browser.newContext({
     viewport: { width: 1280, height: 720 },
@@ -2833,6 +3087,7 @@ try {
           reloadPersisted: true,
         },
         codexTest,
+        battleTest,
         trialEssenceGain: afterTrialReload.state.essence - beforeTrial.state.essence,
         towerClearedAfterReload: afterTrialReload.state.towerCleared,
         rootProbabilityTitle: rootTitle,
@@ -2885,6 +3140,10 @@ try {
           'm0-40-codex-relic.png',
           'm0-41-codex-lightbox.png',
           'm0-42-mobile-codex.png',
+          'm0-43-trial-prep.png',
+          'm0-44-trial-skill-battle.png',
+          'm0-45-trial-aegis.png',
+          'm0-46-mobile-trial-prep.png',
         ],
       },
       null,

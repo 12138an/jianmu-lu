@@ -523,6 +523,12 @@
               <span class="trial-affix-desc" id="trial-affix-desc">敌方攻击 +15%</span>
               <span class="trial-affix-best">最高 <b id="trial-best">0</b> 层</span>
             </div>
+            <div class="trial-skill-bar" id="trial-skill-bar">
+              <span class="trial-skill-tag">战策</span>
+              <b class="trial-skill-name" id="trial-skill-name">破军 · 裂空斩</b>
+              <span class="trial-skill-desc" id="trial-skill-desc">每第 3 次出手追加裂空斩</span>
+              <span class="trial-skill-count" id="trial-skill-count">待发</span>
+            </div>
             <div class="trial-boons" id="trial-boons" hidden></div>
             <div class="trial-arena" id="trial-arena">
               <div class="trial-side trial-side--player" id="trial-player-side">
@@ -562,6 +568,21 @@
                 <h3 class="trial-boon-title">择一吉签，护你下一程</h3>
                 <p class="trial-boon-sub">吉签只在本次祟途生效；关闭祟试或重试会清空。同名吉签可以叠加。</p>
                 <div class="trial-boon-options" id="trial-boon-options"></div>
+              </div>
+            </div>
+            <div class="trial-prep-overlay" id="trial-prep-overlay" hidden role="dialog" aria-modal="true" aria-label="战前择策">
+              <div class="trial-prep-sheet">
+                <div class="trial-prep-kicker" id="trial-prep-kicker">祟试 · 战前择策</div>
+                <h3 class="trial-prep-title">择一战策，入阵应敌</h3>
+                <p class="trial-prep-sub" id="trial-prep-sub"></p>
+                <div class="trial-prep-options" id="trial-prep-options"></div>
+                <div class="trial-prep-foot">
+                  <span class="trial-prep-hint">每场可重择；三策之中，只有一策随你入阵。</span>
+                  <div class="trial-prep-actions">
+                    <button id="trial-prep-cancel" type="button" class="trial-btn trial-btn--ghost trial-prep-cancel">暂退</button>
+                    <button id="trial-prep-start" type="button" class="trial-btn trial-btn--gold trial-prep-start">入阵开战</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

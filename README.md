@@ -2,7 +2,7 @@
 
 个人自娱的单机修仙放置游戏，项目与全部工作文件都在 **`D:\work\建木录`**。
 
-当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、21 条永久行记目标与「建木行者」称号/头像框、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、境界法相与三条分支进化链（青木 / 赤霄 / 玄月，四阶外观与战斗被动）、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、通关后无尽祟途与每五层轮换的祟厄词缀、异闻录三卷图鉴（法相/祟影/遗物，分卷集齐奖励）、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
+当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、21 条永久行记目标与「建木行者」称号/头像框、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、境界法相与三条分支进化链（青木 / 赤霄 / 玄月，四阶外观与战斗被动）、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、通关后无尽祟途与每五层轮换的祟厄词缀、异闻录三卷图鉴（法相/祟影/遗物，分卷集齐奖励）、战前择策三战策（破军·裂空斩 / 回春·青囊诀 / 镇岳·镇岳印，战中触发）、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
 
 > **本轮重做（2026-12-20）：** 按试玩反馈，从桌面仪表盘改成 **900×1600 的 9:16 竖屏**，尽量贴近《寻道大千》的主界面感觉：左上圆形头像 + 角色名 + 道行 + 灵髓资源；顶部传闻条；深青墨色林间主舞台（月轮、雾气、建木、小妖）；根脉名与境界盖在树根处；修为条（年轮）+ 右侧「养根」金钮；四维横排；4×3 十二器格 + 右侧最近所得竖列；底部四枚功能图标夹着正中央的圆形金色「砍树」大按钮。六项战斗属性仍收进「详细属性」面板，点四维横条或底部「属性」打开。
 >
@@ -23,6 +23,8 @@
 > **2026-12-21 基础版打磨 · 修行手札与上下文提示：** 全新浏览器首次打开自动弹出 `#guide-panel`「修行手札」，四步讲清叩木 / 择器归匣 / 养根渡劫 / 祟试验道，并有随存档状态变化的「现在可以做什么」；点「开始修行」、×、Esc 或暗色背景收起，`localStorage` 的 `jianmu-guide-seen-v1` 记住已读，不再打扰。底部 `#coach-tip` 会按当前目标提醒：先砍树 → 替换第一件遗物 → 领取日课 / 渡劫 → 查看桃露回气 / 藏器匣。底部新增常驻「手札」按钮可随时重开。详见下方「基础版打磨：新手手札与上下文提示」。
 
 > **2026-12-21 接着做 · 异闻录：** 行记面板升级为「行记 / 异闻录」双页签，新增三卷收集图鉴：**法相图录** 3 途 ×4 阶 12 张整身模型（可点开大图）、**祟影异闻**镇祟塔十影 + 四祟厄 + 四座无尽碑共18条原创异闻、**遗物图录**十二器位 × 四器纹 48 格与最高品质记录。分卷集齐可各领一次灵髓与桃露（合计灵髓 +340）；存档仍是 v6，旧档自动补录当前道途/境界与已持有遗物。详见下方「异闻录（图鉴收集）」小节。
+>
+> **2026-12-21 接着做 · 战斗战策：** 祟试不再只点一下就看自动过程。每场开打前先进入「战前择策」：**破军·裂空斩**（每第 3 次出手追加无视闪避的 85% 攻击伤害）、**回春·青囊诀**（首次气血≤50% 时回复 24% 最大气血）、**镇岳·镇岳印**（首次致命伤时保命并回复 18% 最大气血），三选一入阵；战中顶部战策条记录触发次数，战技有独立日志、飘字与血条结算。每赢一层、选完吉签后下一层可重新择策；失败重试与踏入无尽也会重新选择。战策选择写入存档 v6 的 `trialSkill`。详见下方「战策与战技」小节。
 >
 > **长期设计蓝本：《寻道大千》。** 后续的界面布局、信息层级、属性结构与玩法完善，默认以它的主页 / 属性面板 / 装备成长结构为参照，不用再次提醒；只借鉴结构与节奏，不复制其素材、图标、字体、文案或具体美术。项目内记录见 [AGENTS.md](AGENTS.md) 第 2 节“长期产品蓝本”条。
 
@@ -88,6 +90,19 @@
 - **实现**：`rules.ts` 新增 `ENDLESS_START_FLOOR / ENDLESS_AFFIXES / endlessAffixForFloor / endlessFloorReward / endlessCheckpointFloor / endlessFloorDef`，`GameState.endlessBest`（初始 0；parseSave clamp 旧档默认0；重置清0）；`TrialStartedPayload` 新增 `mode:'tower'|'endless'`、`affix`、`recordAvailable`、`endlessBest`。`controller.onStartTrial` 在 `towerCleared>=10` 时切无尽并从 `endlessCheckpointFloor(endlessBest)` 出发；`startEndlessTrialNow` 纯模拟、新纪录才加灵髓、更新 `endlessBest` 与 `endlessFloor`，胜者置 `lastTrialCanContinue=true`；`onChooseTrialBoon` 复用 `startTrialNow` 分支，无尽时继续下一层；关闭/重试/重开清吉签与模式。HUD `onTrialStarted` 切换标题/奖励标签/词缀栏/最高纪录；`finishTrialPlayback` 无尽胜利显示「新界已越 / 祟退」、新界灵髓、最高层与「择签 · 下一层 + 止步」，失败显示「力有不逮 / 劫数已尽」、最高层保留、`再入祟途`；`nextTrial` 对无尽任意胜局开三签；`trial-endless` 仅普通终章首通显示；`applyState` 将通关后的快捷格副标题设为「无尽」，按钮 title 提示 `已清净，可挑战无尽祟途（最高 N 层）`。`style.css` 末尾新增赭红-深绿词缀条、金色踏入无尽按钮；手机端四维大字允许换行，避免高练度数值把左右两栏撑出卡片。
 - **手机与对手**：390×844 实测词缀条、`#trial-next`、`#trial-retry` 等可正常显示；超高练度数值换行后 card scrollWidth=clientWidth=376、无横向溢出。第 11–16 层测试用超高属性只做流程验收（截图中的巨大四维是测试注入），正式敌人成长与奖励按公式计算。
 - **自动验收**：smoke 独立 900×1600 context 注入通关状态与 12 件高属器 → 点 `#trial-btn` 直接 `mode:endless` 第 11 层，词缀 `frenzy`、标题「无尽祟途 · 每五层换一祟厄」、`recordAvailable=true`；点跳过演出后显示「新界已越 / 新界首胜 · 灵髓 +6,136 · 最高 11 层」与「择签 · 下一层」；连续 6 层（11→16）每层点 `trial-next` 后选 `edge` 吉签，逐层收集 `trial-started` payload：楼层递增、`firstClear=true`、`endlessBest=floor`、boons 长度 0→5 且全 edge；第 11–15 层 `affixId=frenzy`，16 层 `bulwark/坚壁`；总奖励 57,936 与 state.essence 一致；`towerCleared` 仍 10。点「止步」关闭并 reload → `endlessBest=16` 保留，`#trial-btn` title 含「无尽祟途」「最高 16 层」。重入从第 16 层出发，`recordAvailable=false/reward=0`，头部「已越 / 0」且仍坚壁；胜利显示「祟退 / 此界已越…」且无「灵髓 +」，最高仍16；关闭后清空装备再入（仍16层）→ 败北时最高16保留、显示「再入祟途」、下一层隐藏；点再入从16层开始且 `boons=[]`。截图 `m0-27-endless.png`（第11层狂祟战斗）、`m0-28-endless-victory.png`（第11层新界首胜）、`m0-29-endless-bulwark.png`（第16层坚壁+5签）、`m0-30-endless-record.png`（最高16主屏）、`m0-31-endless-defeat.png`（弱器装败北保留纪录）；summary 新增 `endlessTest {unlockTowerCleared:10, startFloor:11, floorsCleared:16, best:16, affixSequence:['frenzy'×5,'bulwark'], boonsCarry:true, rewardsTotal:57936, oldFloorRewardZero:true, checkpointReplayFloor:16, defeatKeptBest:true, retryClearsBoons:true, reloadPersisted:true}`。终章测试额外断言 `#trial-endless` 可见；快捷格副标题断言更新为「无尽」。
+
+### 战策与战技（战前择策，2026-12-21 后续更新）
+
+- **入口与流程**：点祟试不再直接开打——`#trial-panel` 先弹出 `#trial-prep-overlay`「战前择策」，显示当前层数、敌方名号与关卡提示，无尽模式还会显示本层祟厄。下面三张 `.trial-skill` 卡对应三套战策，默认选中上次保存的战策（新档为破军）。点卡切换选中，再点「入阵开战」；controller 的 `onBeginTrial` 只接受三策合法 id，把它写入 `state.trialSkill` 后才真正模拟战斗。战前界面有「暂退」（`#trial-prep-cancel`）可取消返回；此时可点卡切换选中，但不会提前扣奖励/掉桃露。每打赢一层并在三签里选完吉签、准备下一层之前，会再次进入战前择策（可针对下一层或 boss 换策）；失败重试、踏入无尽同样重新进入。旧自动验收/调试可调用 `controller.setAutoStartTrial(true)` 跳过此面板并沿用上次战策，`waitForGame` 为旧回归用例默认开启；**正式玩法默认 false**，会走战前择策。
+- **三套战策**（每场只生效所选一套，不叠加）：
+  | 战策 · 战技 | 触发条件 | 战技效果 |
+  | --- | --- | --- |
+  | **破军 · 裂空斩** | 每第 3 次自己的出手（被击晕的回合不计） | 追加一式破空斩：无视目标闪避，造成 85% 攻击伤害，可暴击，可触发吸血；不会额外触发连击 |
+  | **回春 · 青囊诀** | 首次气血降至 50% 或以下（仍存活） | 立即回复 24% 最大气血（每场一次） |
+  | **镇岳 · 镇岳印** | 首次受到致命伤害（气血将降到 0） | 以镇岳印撑住，回复 18% 最大气血并继续战斗（每场一次；之后仍可正常败北） |
+- **战中反馈**：战斗面板顶部新增 `.trial-skill-bar`，显示「战策 · 当前战策名 · 战技说明 · 尚未触发 / 已触发 N 次」，触发后金边点亮；`TrialEvent.kind='skill'` 写入战斗日志（如「战技·青囊诀！青囊自启，灵猿小妖回复 36 点气血」「战技·裂空斩！…」）。HUD 为战技加专属飘字：破军是金色「裂空斩 -N / 暴击 裂空斩 -N」，回春/镇岳是绿色 `青囊诀 +N` / `镇岳印 +N`；随之更新气血条、血量和结果面板，并沿用命中/暴击音效。跳过演出也会按结果里的 skill 事件数重新显示触发次数。
+- **规则与存档**：`TrialSkillId = 'sunder' | 'renewal' | 'aegis'`；`TRIAL_SKILLS`（glyph/name/skillName/title/tagline/desc/trigger）与 `trialSkillById`；`simulateTrial(player, enemy, rand, boss?, skillId = 'sunder')` 保持第 5 参可选，默认破军，旧直接调用不破坏。`TrialEventKind` 增 `'skill'`。`GameState.trialSkill` 默认 `'sunder'`；`parseSave` 只接受三值，旧档缺省/非法回落 sunder。新增 `TrialPreparedPayload` 与 `EVENTS.trialPrepared`（只含 mode / floorIndex / floorNumber / totalFloors / affix / recordAvailable / evolutionPath / evolutionStage / floor / skillId / state，不模拟战斗、不发奖励）；`EVENTS.uiBeginTrial`、controller `onBeginTrial` 验证后再走原 `startTrialNow`（tower/endless）模拟并结算。`TrialStartedPayload` 新增 `skillId`；`onStartTrial` / `onChooseTrialBoon` 在正式模式下先 `trialActive=true` + `trialPrepReady=true` 并 `emitTrialPrep()`，`onTrialClosed` 清掉准备态。原吉签、法相道途被动与开局签、无尽祟厄、boss 狂祟/祟爆、桃露首通、cultivation 等逻辑不改。
+- **自动验收（smoke 已通过）**：新增独立 `battleContext` / `sunderContext` / `aegisContext` / `battleMobileContext`，全部先 `setAutoStartTrial(false)` 走正式战前择策。新档点 `#trial-btn` → `#trial-prep-overlay` 显示、3 张卡（破军/回春/镇岳）、默认破军选中、敌方情报含「窃叶魇」、截图为战前页 m0-43，此时 `trial-started` 尚未触发。选回春卡 → 入阵 → `trial-started.skillId='renewal'`、`state.trialSkill='renewal'`、战策条显示回春/24%/触发次数、真实战斗出现 `skill` 事件「战技·青囊诀！…回复 N 点气血」并截到回血飘字与日志 m0-44；跳过演出后条显示已触发次数，关闭刷新后战前页仍选中回春（记忆）且「暂退」可取消。破军用强器装保证首胜：强敌第 3 次出手出现无视闪避的「裂空斩」事件、胜利后点「择签 · 下一层」→ 选吉签 → 再次出现战前择策（第 2 层、保留破军）。镇岳把 towerCleared 设 5 用普通器装进第 6 层：选镇岳→入阵→`skillId='aegis'`、首次致命伤出现「镇岳印」回血事件且 hpPlayer>0、结算条显示已触发次数（截图 m0-45）；手机 390×844 战前页三卡与暂退/入阵按钮均在视口内、`scrollWidth<=390`、sheet 不横向溢出（m0-46），触屏选回春→入阵→战策条显示回春、skip 后关面板、无 pageerror。summary `battleTest {prepOptions:3, renewalTriggered:true, sunderTriggered:true, aegisTriggered:true, nextFloorPrepared:true, skillPersisted:true, mobileFit:true}`；旧全量流程用 `autoStartTrial=true` 继续回归。截图新增 m0-43-trial-prep.png、m0-44-trial-skill-battle.png、m0-45-trial-aegis.png、m0-46-mobile-trial-prep.png。
 
 ### 境界法相与分支进化（青木道 / 赤霄道 / 玄月道）
 
@@ -247,6 +262,14 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 ![法相图录整身大图：玄月道·归月道果（真仙极境），显示当前被动与每趟祟试开局吉签](docs/screenshots/m0-41-codex-lightbox.png)
 
 ![手机端异闻录（390×844）：行记/异闻录双页签、三卷分卷与两列法相卡片，不横向溢出](docs/screenshots/m0-42-mobile-codex.png)
+
+![战前择策：三张战策卡（破军·裂空斩 / 回春·青囊诀 / 镇岳·镇岳印），显示敌方情报、默认选中破军、暂退与入阵开战](docs/screenshots/m0-43-trial-prep.png)
+
+![战中战策条与回春·青囊诀实战：青囊诀触发回复 36 点气血，绿色飘字、战技日志与已触发次数同步](docs/screenshots/m0-44-trial-skill-battle.png)
+
+![镇岳战策在第 6 层触发镇岳印：首次致命伤被挡下并回复气血，结算条保留镇岳印触发次数](docs/screenshots/m0-45-trial-aegis.png)
+
+![手机战前择策（390×844）：三张战策卡单列、暂退/入阵开战按钮都在视口内，不横向溢出](docs/screenshots/m0-46-mobile-trial-prep.png)
 
 > 以上截图由自动验收脚本截取；画面里的高额道行与灵髓是测试注入值，用来看 UI、树形、器纹与数值，不是正常开局。旧版横屏总览图 `m0-07-root-stages.jpg` 已随改版删除。
 

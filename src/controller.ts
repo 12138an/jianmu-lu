@@ -70,6 +70,7 @@ import {
   totalCritChance,
   totalPower,
   trialBoonById,
+  trialSkillById,
   type GameState,
   type Item,
   type EndlessAffixDef,
@@ -78,6 +79,7 @@ import {
   type TrialBoonId,
   type TrialFloorDef,
   type TrialResult,
+  type TrialSkillId,
   type TrialUnit,
 } from './rules';
 
@@ -220,6 +222,8 @@ export interface TrialStartedPayload {
   /** 当前境界法相道途与阶段；未择道或结丹前为 null / 0。 */
   evolutionPath: EvolutionPathId | null;
   evolutionStage: number;
+  /** 本场所择战策。 */
+  skillId: TrialSkillId;
   floor: TrialFloorDef;
   player: TrialUnit;
   enemy: TrialUnit;
@@ -233,6 +237,21 @@ export interface TrialStartedPayload {
   /** 本趟祟途已选的吉签（仅内存；关闭祟试、重试或刷新即清空）。 */
   boons: TrialBoonId[];
   endlessBest: number;
+  state: GameState;
+}
+
+/** 祟试开始前的「战前择策」：只含关卡预览与当前战策，尚未模拟战斗。 */
+export interface TrialPreparedPayload {
+  mode: 'tower' | 'endless';
+  floorIndex: number;
+  floorNumber: number;
+  totalFloors: number;
+  affix: EndlessAffixDef | null;
+  recordAvailable: boolean;
+  evolutionPath: EvolutionPathId | null;
+  evolutionStage: number;
+  floor: TrialFloorDef;
+  skillId: TrialSkillId;
   state: GameState;
 }
 
@@ -256,6 +275,10 @@ export class GameController {
   private multiChopTimer: number | null = null;
   /** 祟试演出期间挂起叩木（自动计时器保留，关闭祟试后恢复）。 */
   private trialActive = false;
+  /** 自动验收专用：跳过战前择策直接沿用 state.trialSkill 开战，旧长流程用例保持兼容。 */
+  private autoStartTrial = false;
+  /** 已发出战前择策预览，等待 uiBeginTrial。 */
+  private trialPrepReady = false;
   /** 本次祟途（跨层保留，关闭 / 重试 / 刷新后清空）的吉签。 */
   private trialBoons: TrialBoonId[] = [];
   /** 当前战斗属于原十层镇祟塔还是无尽祟途。 */
@@ -294,6 +317,7 @@ export class GameController {
     bus.on(EVENTS.uiReforgeRune, this.onReforgeRune);
     bus.on(EVENTS.uiToggleRuneLock, this.onToggleRuneLock);
     bus.on(EVENTS.uiStartTrial, this.onStartTrial);
+    bus.on(EVENTS.uiBeginTrial, this.onBeginTrial);
     bus.on(EVENTS.uiChooseTrialBoon, this.onChooseTrialBoon);
     bus.on(EVENTS.uiMultiChop, this.onMultiChop);
     bus.on(EVENTS.uiTrialClosed, this.onTrialClosed);
@@ -384,6 +408,11 @@ export class GameController {
   public setUnlimitedChopCharges(enabled: boolean): void {
     this.unlimitedChopCharges = enabled;
     this.syncAutoTimer();
+  }
+
+  /** 自动验收专用：true=跳过战前择策面板直接开战（使用上次战策）；正式玩法不调用。 */
+  public setAutoStartTrial(enabled: boolean): void {
+    this.autoStartTrial = enabled;
   }
 
   /** 测试/模拟用：直接设置桃露与记账时间并刷新界面。 */
@@ -1225,7 +1254,14 @@ export class GameController {
       this.trialMode = 'tower';
       this.endlessFloor = ENDLESS_START_FLOOR;
     }
-    this.startTrialNow();
+    if (this.autoStartTrial) {
+      this.startTrialNow();
+    } else {
+      // 正式玩法：先展示敌方预览与三张战策卡，等待玩家择策入阵。
+      this.trialActive = true;
+      this.trialPrepReady = true;
+      this.emitTrialPrep();
+    }
   };
 
   /** 应用本趟已选吉签后，在当前层数打一场祟试。 */
@@ -1245,7 +1281,8 @@ export class GameController {
     const evolvedPlayer = applyEvolutionToTrialUnit(basePlayer, evolutionPath, evolutionStage);
     const boons = [...this.trialBoons];
     const player = applyTrialBoons(evolvedPlayer, boons);
-    const result = simulateTrial(player, floor.enemy, this.random, floor.boss);
+    const skillId = this.state.trialSkill;
+    const result = simulateTrial(player, floor.enemy, this.random, floor.boss, skillId);
     let reward = 0;
     let chopChargesGain = 0;
     let firstClear = false;
@@ -1274,6 +1311,7 @@ export class GameController {
       recordAvailable: true,
       evolutionPath,
       evolutionStage,
+      skillId,
       floor,
       player,
       enemy: floor.enemy,
@@ -1301,7 +1339,8 @@ export class GameController {
     const evolvedPlayer = applyEvolutionToTrialUnit(basePlayer, evolutionPath, evolutionStage);
     const boons = [...this.trialBoons];
     const player = applyTrialBoons(evolvedPlayer, boons);
-    const result = simulateTrial(player, floor.enemy, this.random);
+    const skillId = this.state.trialSkill;
+    const result = simulateTrial(player, floor.enemy, this.random, undefined, skillId);
     let reward = 0;
     let firstClear = false;
     if (result.victory) {
@@ -1329,6 +1368,7 @@ export class GameController {
       recordAvailable,
       evolutionPath,
       evolutionStage,
+      skillId,
       floor,
       player,
       enemy: floor.enemy,
@@ -1350,8 +1390,68 @@ export class GameController {
     if (typeof id !== 'string' || !trialBoonById(id)) return;
     this.trialBoons.push(id as TrialBoonId);
     this.lastTrialCanContinue = false;
-    this.trialActive = false;
     audio.playClick();
+    if (this.autoStartTrial) {
+      this.trialActive = false;
+      this.startTrialNow();
+      return;
+    }
+    // 下一层之前再择一次战策：可针对换层后的敌人或 boss 调整。
+    this.trialActive = true;
+    this.trialPrepReady = true;
+    this.emitTrialPrep();
+  };
+
+  /** 战前预览：与正式战斗分开，尚未消耗随机数或结算奖励。 */
+  private emitTrialPrep(): void {
+    const evolutionPath = this.state.evolutionPath;
+    const evolutionStage = evolutionStageForRealm(this.state.realmLevel);
+    if (this.trialMode === 'endless') {
+      const floorNumber = Math.max(ENDLESS_START_FLOOR, Math.trunc(this.endlessFloor));
+      const floor = endlessFloorDef(floorNumber);
+      const payload: TrialPreparedPayload = {
+        mode: 'endless',
+        floorIndex: floorNumber - 1,
+        floorNumber,
+        totalFloors: TRIAL_FLOORS.length,
+        affix: endlessAffixForFloor(floorNumber),
+        recordAvailable: floorNumber > this.state.endlessBest,
+        evolutionPath,
+        evolutionStage,
+        floor,
+        skillId: this.state.trialSkill,
+        state: this.state,
+      };
+      bus.emit(EVENTS.trialPrepared, payload);
+      return;
+    }
+    const totalFloors = TRIAL_FLOORS.length;
+    const floorIndex = Math.min(this.state.towerCleared, totalFloors - 1);
+    const floor = TRIAL_FLOORS[floorIndex];
+    if (!floor) return;
+    const payload: TrialPreparedPayload = {
+      mode: 'tower',
+      floorIndex,
+      floorNumber: floorIndex + 1,
+      totalFloors,
+      affix: null,
+      recordAvailable: true,
+      evolutionPath,
+      evolutionStage,
+      floor,
+      skillId: this.state.trialSkill,
+      state: this.state,
+    };
+    bus.emit(EVENTS.trialPrepared, payload);
+  }
+
+  /** 战前择策完成：只接受三策之一的合法 id，记到存档后按原流程模拟整场战斗。 */
+  private onBeginTrial = (skillId: unknown): void => {
+    if (!this.trialPrepReady) return;
+    if (typeof skillId !== 'string' || !trialSkillById(skillId)) return;
+    this.trialPrepReady = false;
+    this.state.trialSkill = skillId as TrialSkillId;
+    this.trialActive = true;
     this.startTrialNow();
   };
 
@@ -1397,6 +1497,7 @@ export class GameController {
 
   private onTrialClosed = (): void => {
     this.trialActive = false;
+    this.trialPrepReady = false;
     this.trialBoons = [];
     this.lastTrialCanContinue = false;
     this.trialMode = 'tower';
