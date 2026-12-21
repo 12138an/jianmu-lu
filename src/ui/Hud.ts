@@ -46,6 +46,7 @@ import {
   cultivationRequired,
   effectiveItemPower,
   effectiveItemStats,
+  endlessCheckpointFloor,
   equipmentEffects,
   formatRatePercent,
   isDailyTaskClaimed,
@@ -695,6 +696,11 @@ export class Hud {
     byId('trial-next').addEventListener('click', () => {
       this.tap();
       this.nextTrial();
+    });
+    byId('trial-endless').addEventListener('click', () => {
+      this.tap();
+      this.closeTrialPanel();
+      bus.emit(EVENTS.uiStartTrial);
     });
     this.trialBoonOptionsEl.addEventListener('click', (event) => {
       if (!(event.target instanceof Element)) return;
@@ -1584,8 +1590,23 @@ export class Hud {
     // 首通奖励已经由控制器入账；在这里同步到背后的面板，关掉祟试后即是新进度。
     this.applyState(payload.state, false);
 
-    byId('trial-floor-label').textContent = `第 ${payload.floorNumber} 层 / 共 ${payload.totalFloors} 层`;
-    byId('trial-reward').textContent = formatNumber(payload.floor.reward);
+    const endless = payload.mode === 'endless';
+    byId('trial-kicker').textContent = endless ? '无尽祟途 · 每五层换一祟厄' : '镇祟塔 · 祟试';
+    byId('trial-floor-label').textContent = endless
+      ? `无尽 · 第 ${payload.floorNumber} 层`
+      : `第 ${payload.floorNumber} 层 / 共 ${payload.totalFloors} 层`;
+    byId('trial-reward-label').textContent = endless ? (payload.recordAvailable ? '新界' : '已越') : '首胜';
+    byId('trial-reward').textContent = formatNumber(endless ? (payload.recordAvailable ? payload.floor.reward : 0) : payload.floor.reward);
+    const affixBar = byId('trial-affix-bar');
+    if (endless && payload.affix) {
+      affixBar.hidden = false;
+      byId('trial-affix-glyph').textContent = payload.affix.glyph;
+      byId('trial-affix-name').textContent = payload.affix.name;
+      byId('trial-affix-desc').textContent = payload.affix.desc;
+      byId('trial-best').textContent = formatNumber(payload.endlessBest);
+    } else {
+      affixBar.hidden = true;
+    }
     this.trialBoonOverlayEl.hidden = true;
     this.renderTrialBoons(payload.boons);
     byId('trial-next').textContent = '下一层';
@@ -1602,6 +1623,7 @@ export class Hud {
     byId<HTMLButtonElement>('trial-done').hidden = true;
     byId<HTMLButtonElement>('trial-retry').hidden = true;
     byId<HTMLButtonElement>('trial-next').hidden = true;
+    byId<HTMLButtonElement>('trial-endless').hidden = true;
 
     const log = byId('trial-log');
     log.replaceChildren();
@@ -1756,32 +1778,60 @@ export class Hud {
     resultEl.hidden = false;
     resultEl.classList.toggle('is-defeat', !result.victory);
     byId('trial-result-seal').textContent = result.victory ? '胜' : '败';
-    const finalVictory = result.victory && payload.firstClear && payload.state.towerCleared >= payload.totalFloors;
-    byId('trial-result-title').textContent = result.victory
-      ? finalVictory
-        ? '镇祟塔圆满'
-        : '祟退'
-      : result.timedOut
-        ? '劫数已尽'
-        : '力有不逮';
-    const trialChargeReward = payload.chopChargesGain > 0 ? ` · 砍树次数 +${payload.chopChargesGain}` : '';
-    byId('trial-result-reward').textContent = result.victory
-      ? payload.firstClear
-        ? `首胜 · 灵髓 +${formatNumber(payload.reward)}${trialChargeReward}`
-        : '此层已净 · 再战无首胜'
-      : '未伤根本 · 可整备后再来';
-    byId('trial-tip').textContent = result.victory
-      ? payload.hasNextFloor
-        ? '祟气暂退。可择一吉签往下一层，或收下奖励。'
-        : '十层皆净，镇祟塔圆满。可收下奖励。'
-      : '未能破关。可再试一次，或退下整备。';
     byId<HTMLButtonElement>('trial-skip').hidden = true;
     const done = byId<HTMLButtonElement>('trial-done');
     done.hidden = false;
-    done.textContent = result.victory ? '收下' : '退下';
-    byId<HTMLButtonElement>('trial-retry').hidden = result.victory;
-    byId<HTMLButtonElement>('trial-next').hidden = !(result.victory && payload.firstClear && payload.hasNextFloor);
-    byId('trial-next').textContent = result.victory && payload.firstClear && payload.hasNextFloor ? '择签 · 下一层' : '下一层';
+    if (payload.mode === 'endless') {
+      byId('trial-endless').hidden = true;
+      if (result.victory) {
+        byId('trial-result-title').textContent = payload.firstClear ? '新界已越' : '祟退';
+        byId('trial-result-reward').textContent = payload.firstClear
+          ? `新界首胜 · 灵髓 +${formatNumber(payload.reward)} · 最高 ${formatNumber(payload.state.endlessBest)} 层`
+          : `此界已越 · 最高 ${formatNumber(payload.state.endlessBest)} 层 · 可续签前行`;
+        byId('trial-tip').textContent = `祟气暂退。可择一吉签往第 ${payload.floorNumber + 1} 层，或止步收下。`;
+        done.textContent = '止步';
+        byId<HTMLButtonElement>('trial-retry').hidden = true;
+        byId<HTMLButtonElement>('trial-retry').textContent = '再入祟途';
+        byId<HTMLButtonElement>('trial-next').hidden = false;
+        byId('trial-next').textContent = '择签 · 下一层';
+      } else {
+        byId('trial-result-title').textContent = result.timedOut ? '劫数已尽' : '力有不逮';
+        byId('trial-result-reward').textContent = `祟途止于第 ${payload.floorNumber} 层 · 最高 ${formatNumber(payload.state.endlessBest)} 层保留`;
+        byId('trial-tip').textContent = `未能续行。可再入祟途（从第 ${endlessCheckpointFloor(payload.state.endlessBest)} 层出发），或退下整备。`;
+        done.textContent = '退下';
+        const retryBtn = byId<HTMLButtonElement>('trial-retry');
+        retryBtn.hidden = false;
+        retryBtn.textContent = '再入祟途';
+        byId<HTMLButtonElement>('trial-next').hidden = true;
+      }
+    } else {
+      const finalVictory = result.victory && payload.firstClear && payload.state.towerCleared >= payload.totalFloors;
+      byId('trial-result-title').textContent = result.victory
+        ? finalVictory
+          ? '镇祟塔圆满'
+          : '祟退'
+        : result.timedOut
+          ? '劫数已尽'
+          : '力有不逮';
+      const trialChargeReward = payload.chopChargesGain > 0 ? ` · 砍树次数 +${payload.chopChargesGain}` : '';
+      byId('trial-result-reward').textContent = result.victory
+        ? payload.firstClear
+          ? `首胜 · 灵髓 +${formatNumber(payload.reward)}${trialChargeReward}`
+          : '此层已净 · 再战无首胜'
+        : '未伤根本 · 可整备后再来';
+      byId('trial-tip').textContent = result.victory
+        ? payload.hasNextFloor
+          ? '祟气暂退。可择一吉签往下一层，或收下奖励。'
+          : '十层皆净，镇祟塔圆满。可收下奖励。'
+        : '未能破关。可再试一次，或退下整备。';
+      done.textContent = result.victory ? '收下' : '退下';
+      const retryBtn = byId<HTMLButtonElement>('trial-retry');
+      retryBtn.hidden = result.victory;
+      retryBtn.textContent = '再试一次';
+      byId<HTMLButtonElement>('trial-next').hidden = !(result.victory && payload.firstClear && payload.hasNextFloor);
+      byId('trial-next').textContent = result.victory && payload.firstClear && payload.hasNextFloor ? '择签 · 下一层' : '下一层';
+      byId<HTMLButtonElement>('trial-endless').hidden = !finalVictory;
+    }
     audio.playTrialResult(result.victory);
   }
 
@@ -1797,6 +1847,7 @@ export class Hud {
     this.releaseFocus();
     this.trialPanelEl.querySelectorAll('.trial-float').forEach((el) => el.remove());
     byId('trial-result').hidden = true;
+    byId('trial-endless').hidden = true;
     if (hadActiveTrial) bus.emit(EVENTS.uiTrialClosed);
   }
 
@@ -1808,7 +1859,12 @@ export class Hud {
 
   private nextTrial(): void {
     if (!this.activeTrial) return;
-    if (!this.trialPlaybackDone || !this.activeTrial.result.victory || !this.activeTrial.firstClear || !this.activeTrial.hasNextFloor) return;
+    if (!this.trialPlaybackDone || !this.activeTrial.result.victory) return;
+    if (this.activeTrial.mode === 'endless') {
+      this.openTrialBoons();
+      return;
+    }
+    if (!this.activeTrial.firstClear || !this.activeTrial.hasNextFloor) return;
     this.openTrialBoons();
   }
 
@@ -2061,9 +2117,9 @@ export class Hud {
     this.honorTitleEl.classList.toggle('is-journey-honor', allJourneyClaimed);
     document.querySelector('.hud-avatar')?.classList.toggle('is-zhensu', allTrialCleared);
     document.querySelector('.hud-avatar')?.classList.toggle('is-journeyman', allJourneyClaimed);
-    byId('trial-tile-state').textContent = allTrialCleared ? '圆满' : `第${state.towerCleared + 1}层`;
+    byId('trial-tile-state').textContent = allTrialCleared ? '无尽' : `第${state.towerCleared + 1}层`;
     byId('trial-btn').title = allTrialCleared
-      ? '镇祟塔 · 已清净，可重游末层'
+      ? `镇祟塔 · 已清净，可挑战无尽祟途${state.endlessBest > 0 ? `（最高 ${state.endlessBest} 层）` : ''}`
       : `镇祟塔 · 祟试第 ${state.towerCleared + 1} 层（自动战斗）`;
     this.dropCountEl.textContent = formatNumber(state.drops);
     this.renderResonance(state.equipped);

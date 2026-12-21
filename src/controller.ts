@@ -8,6 +8,7 @@ import {
   CULTIVATION_PER_CHOP,
   DAILY_TASKS,
   DAILY_DEW_CHARGES,
+  ENDLESS_START_FLOOR,
   GEAR_PRESET_COUNT,
   JOURNEY_GOALS,
   MAX_TEMPER_LEVEL,
@@ -35,6 +36,10 @@ import {
   dropChanceForRing,
   dropCultivationGain,
   effectiveItemPower,
+  endlessAffixForFloor,
+  endlessCheckpointFloor,
+  endlessFloorDef,
+  endlessFloorReward,
   ensureDailyReset,
   isJourneyGoalClaimed,
   isJourneyGoalComplete,
@@ -57,6 +62,7 @@ import {
   trialBoonById,
   type GameState,
   type Item,
+  type EndlessAffixDef,
   type RuneId,
   type TrialBoonId,
   type TrialFloorDef,
@@ -194,6 +200,12 @@ export interface TrialStartedPayload {
   floorIndex: number;
   floorNumber: number;
   totalFloors: number;
+  /** tower = 原十层镇祟塔；endless = 通关后的无尽祟途。 */
+  mode: 'tower' | 'endless';
+  /** 无尽祟途当前层生效的祟厄词缀；十层镇祟塔为 null。 */
+  affix: EndlessAffixDef | null;
+  /** 无尽模式：本层若胜利是否能刷新最高层并拿“新界首胜”奖励。 */
+  recordAvailable: boolean;
   floor: TrialFloorDef;
   player: TrialUnit;
   enemy: TrialUnit;
@@ -206,6 +218,7 @@ export interface TrialStartedPayload {
   hasNextFloor: boolean;
   /** 本趟祟途已选的吉签（仅内存；关闭祟试、重试或刷新即清空）。 */
   boons: TrialBoonId[];
+  endlessBest: number;
   state: GameState;
 }
 
@@ -224,6 +237,10 @@ export class GameController {
   private trialActive = false;
   /** 本次祟途（跨层保留，关闭 / 重试 / 刷新后清空）的吉签。 */
   private trialBoons: TrialBoonId[] = [];
+  /** 当前战斗属于原十层镇祟塔还是无尽祟途。 */
+  private trialMode: 'tower' | 'endless' = 'tower';
+  /** 无尽祟途：当前开打的层数（胜利后 +1）；失败后重新开始会按五层碑重置。 */
+  private endlessFloor = ENDLESS_START_FLOOR;
   /** 刚赢下首通且还有下一层，等待玩家在界面三选一。 */
   private lastTrialCanContinue = false;
   /** 当前等待玩家“替换 / 分解”的掉落；存在时暂停叩木。 */
@@ -1106,11 +1123,22 @@ export class GameController {
     this.cancelMultiChop();
     this.trialBoons = [];
     this.lastTrialCanContinue = false;
+    if (this.state.towerCleared >= TRIAL_FLOORS.length) {
+      this.trialMode = 'endless';
+      this.endlessFloor = endlessCheckpointFloor(this.state.endlessBest);
+    } else {
+      this.trialMode = 'tower';
+      this.endlessFloor = ENDLESS_START_FLOOR;
+    }
     this.startTrialNow();
   };
 
   /** 应用本趟已选吉签后，在当前层数打一场祟试。 */
   private startTrialNow(): void {
+    if (this.trialMode === 'endless') {
+      this.startEndlessTrialNow();
+      return;
+    }
     const totalFloors = TRIAL_FLOORS.length;
     const floorIndex = Math.min(this.state.towerCleared, totalFloors - 1);
     const floor = TRIAL_FLOORS[floorIndex];
@@ -1143,6 +1171,9 @@ export class GameController {
       floorIndex,
       floorNumber: floorIndex + 1,
       totalFloors,
+      mode: 'tower',
+      affix: null,
+      recordAvailable: true,
       floor,
       player,
       enemy: floor.enemy,
@@ -1152,6 +1183,57 @@ export class GameController {
       firstClear,
       hasNextFloor: this.state.towerCleared < totalFloors,
       boons,
+      endlessBest: this.state.endlessBest,
+      state: this.state,
+    };
+    bus.emit(EVENTS.trialStarted, payload);
+  }
+
+  /** 无尽祟途：第 11 层起无限向上；每 5 层换词缀，重复旧层无首胜，失败保留最高层纪录。 */
+  private startEndlessTrialNow(): void {
+    const floorNumber = Math.max(ENDLESS_START_FLOOR, Math.trunc(this.endlessFloor));
+    const floor = endlessFloorDef(floorNumber);
+    const affix = endlessAffixForFloor(floorNumber);
+    const recordAvailable = floorNumber > this.state.endlessBest;
+    const basePlayer = playerTrialUnit(this.state.equipped, this.state.tempers, this.state.rootLevel, this.state.realmLevel);
+    const boons = [...this.trialBoons];
+    const player = applyTrialBoons(basePlayer, boons);
+    const result = simulateTrial(player, floor.enemy, this.random);
+    let reward = 0;
+    let firstClear = false;
+    if (result.victory) {
+      if (recordAvailable) {
+        this.state.endlessBest = floorNumber;
+        reward = endlessFloorReward(floorNumber);
+        this.state.essence += reward;
+        firstClear = true;
+      }
+      this.endlessFloor = floorNumber + 1;
+      ensureDailyReset(this.state, Date.now());
+      this.state.dailyTrialWins += 1;
+      addCultivation(this.state, trialCultivationGain(floorNumber));
+    }
+    this.trialActive = true;
+    this.lastTrialCanContinue = result.victory;
+    this.saveNow();
+
+    const payload: TrialStartedPayload = {
+      floorIndex: floorNumber - 1,
+      floorNumber,
+      totalFloors: TRIAL_FLOORS.length,
+      mode: 'endless',
+      affix,
+      recordAvailable,
+      floor,
+      player,
+      enemy: floor.enemy,
+      result,
+      reward,
+      chopChargesGain: 0,
+      firstClear,
+      hasNextFloor: true,
+      boons,
+      endlessBest: this.state.endlessBest,
       state: this.state,
     };
     bus.emit(EVENTS.trialStarted, payload);
@@ -1172,6 +1254,8 @@ export class GameController {
     this.trialActive = false;
     this.trialBoons = [];
     this.lastTrialCanContinue = false;
+    this.trialMode = 'tower';
+    this.endlessFloor = ENDLESS_START_FLOOR;
   };
 
   private onReset = (): void => {
@@ -1184,6 +1268,8 @@ export class GameController {
     this.trialActive = false;
     this.trialBoons = [];
     this.lastTrialCanContinue = false;
+    this.trialMode = 'tower';
+    this.endlessFloor = ENDLESS_START_FLOOR;
     this.pendingDrop = null;
     this.syncAutoTimer();
     this.saveNow();

@@ -7812,3 +7812,170 @@ textarea:focus-visible,
     transition: none;
   }
 }
+
+/* 无尽祟途：当前层祟厄词缀 + 最高层纪录 */
+.trial-affix-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+  margin-top: 9px;
+  padding: 7px 11px;
+  border: 1px solid rgba(217, 146, 104, 0.38);
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(66, 34, 22, 0.62), rgba(12, 33, 26, 0.62));
+  color: #d7bf9c;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.trial-affix-bar[hidden] {
+  display: none;
+}
+
+.trial-affix-glyph {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(255, 221, 164, 0.55);
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 28%, #b7734b, #572b1e 70%);
+  color: #ffe4b2;
+  font-family: var(--font-display);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.trial-affix-tag {
+  color: #d79875;
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+.trial-affix-name {
+  color: #ffd6a2;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.trial-affix-desc {
+  flex: 1 1 180px;
+  min-width: 0;
+  color: #cbb394;
+}
+
+.trial-affix-best {
+  margin-left: auto;
+  color: #bca784;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.trial-affix-best b {
+  margin: 0 2px;
+  color: #ffe0a0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.trial-btn--endless {
+  border-color: rgba(255, 220, 157, 0.9);
+  background: linear-gradient(180deg, #f1d494, #b7873f);
+  color: #2e1c0c;
+  box-shadow: 0 0 22px rgba(235, 183, 91, 0.3);
+}
+
+.trial-btn--endless:hover {
+  background: linear-gradient(180deg, #f8dda6, #c79448);
+}
+
+@media (max-width: 700px) {
+  #ui .trial-affix-bar {
+    gap: 4px 6px;
+    margin-top: 7px;
+    padding: 5px 7px;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  #ui .trial-affix-glyph {
+    width: 21px;
+    height: 21px;
+    font-size: 12px;
+  }
+
+  #ui .trial-affix-name {
+    font-size: 14px;
+  }
+
+  #ui .trial-affix-desc {
+    flex-basis: 120px;
+  }
+
+  #ui .trial-affix-best {
+    font-size: 10px;
+  }
+
+  #ui .trial-affix-best b {
+    font-size: 15px;
+  }
+
+  #ui .trial-foot {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  #ui .trial-actions {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  #ui .trial-btn--endless {
+    padding: 6px 10px;
+    font-size: 13px;
+    letter-spacing: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trial-affix-glyph,
+  .trial-btn--endless {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (max-width: 700px) {
+  /* 高练度下四维可达五六位数：允许数值换行，避免把祟试左右两栏撑出卡片。 */
+  #ui .trial-side {
+    min-width: 0;
+  }
+
+  #ui .trial-hp-label {
+    flex-wrap: wrap;
+    row-gap: 1px;
+    font-size: 10.5px;
+  }
+
+  #ui .trial-triple {
+    flex-wrap: wrap;
+    gap: 1px 5px;
+    font-size: 9.5px;
+    letter-spacing: 0;
+  }
+
+  #ui .trial-triple b {
+    margin-left: 1px;
+    font-size: 10.5px;
+  }
+}

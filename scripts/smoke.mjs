@@ -1510,7 +1510,7 @@ try {
   check((await page.locator('#honor-title').textContent()) === '镇祟真人', '通关镇祟塔后应有镇祟真人称号');
   check((await page.locator('#honor-title').getAttribute('class'))?.includes('is-honor') === true, '镇祟真人称号应带高亮样式');
   check((await page.locator('.hud-avatar').getAttribute('class'))?.includes('is-zhensu') === true, '通关后头像应带上镇祟金框');
-  check((await page.locator('#trial-tile-state').textContent()) === '圆满', '通关后祟试快捷格应显示圆满');
+  check((await page.locator('#trial-tile-state').textContent()) === '无尽', '通关后祟试快捷格应显示无尽，提示可继续挑战');
   // 等待战斗演出推进到狂祟阶段，截下 Boss 狂祟与阶段提示。
   await page.waitForSelector('#trial-enemy-side.is-enraged', { timeout: 12000 });
   await page.waitForTimeout(140);
@@ -1522,6 +1522,7 @@ try {
   check(((await page.locator('#trial-result-reward').textContent()) ?? '').includes('灵髓 +5,200'), '终章结果应显示 5200 灵髓首胜奖励');
   check(((await page.locator('#trial-tip').textContent()) ?? '').includes('十层皆净'), '终章提示应显示十层皆净');
   check(await page.locator('#trial-next').isHidden(), '终章胜利后不应再有下一层按钮');
+  check(await page.locator('#trial-endless').isVisible(), '终章胜利后应出现「踏入无尽」按钮并解锁无尽祟途');
   await page.locator('#trial-done').click();
   await page.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
   await page.waitForTimeout(150);
@@ -1747,6 +1748,213 @@ try {
   await journeyPage.screenshot({ path: join(shots, 'm0-26-journey-title.png') });
   check(journeyErrors.length === 0, `行记流程不应有页面错误：${journeyErrors.join(' | ')}`);
   await journeyContext.close();
+
+  // —— 无尽祟途：十层圆满入口、第 11 层起、每 5 层换祟厄、吉签继承、最高层与五层碑重入 ——
+  const endlessContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const endlessPage = await endlessContext.newPage();
+  const endlessErrors = [];
+  endlessPage.on('pageerror', (error) => endlessErrors.push(`pageerror: ${error.message}`));
+  await endlessPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(endlessPage);
+  await endlessPage.waitForTimeout(160);
+  await endlessPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    const stats = { attack: 500000, hp: 5000000, defense: 100000, agility: 5000, combo: 0.3, crit: 0.5, stun: 0.2, dodge: 0.2, lifesteal: 0.3, counter: 0.2 };
+    c.state.equipped = Array.from({ length: 12 }, (_, index) => ({ id: `endless-${index}`, slotId: index, qualityIndex: 8, name: `无尽试器 ${index + 1}`, power: 9999, rune: index < 9 ? 'crit' : 'essence', stats: { ...stats }, locked: false }));
+    c.state.tempers = Array.from({ length: 12 }, () => 10);
+    c.state.towerCleared = 10;
+    c.state.endlessBest = 0;
+    c.state.rootLevel = 9;
+    c.state.realmLevel = 8;
+    c.state.cultivation = 0;
+    c.state.journeyClaimedMask = 0;
+    c.state.essence = 0;
+    c.state.chopCharges = 15;
+    c.saveNow();
+    c.emitState('charges');
+    window.__endlessLogs = [];
+    window.__JIANMU.bus.on('trial-started', (payload) => {
+      window.__endlessLogs.push({
+        mode: payload.mode,
+        floorNumber: payload.floorNumber,
+        recordAvailable: payload.recordAvailable,
+        reward: payload.reward,
+        firstClear: payload.firstClear,
+        victory: payload.result.victory,
+        rounds: payload.result.rounds,
+        affixId: payload.affix?.id ?? null,
+        affixName: payload.affix?.name ?? '',
+        boons: [...payload.boons],
+        endlessBest: payload.endlessBest,
+        towerCleared: payload.state.towerCleared,
+      });
+    });
+  });
+  await endlessPage.waitForTimeout(160);
+  await endlessPage.locator('#trial-btn').click();
+  await endlessPage.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+  await endlessPage.waitForTimeout(240);
+  const endlessFirst = await endlessPage.evaluate(() => ({
+    last: window.__endlessLogs.at(-1),
+    kicker: document.getElementById('trial-kicker').textContent,
+    floorLabel: document.getElementById('trial-floor-label').textContent,
+    rewardLabel: document.getElementById('trial-reward-label').textContent,
+    reward: document.getElementById('trial-reward').textContent,
+    affixBarVisible: !document.getElementById('trial-affix-bar').hidden,
+    affixName: document.getElementById('trial-affix-name').textContent,
+  }));
+  check(endlessFirst.last?.mode === 'endless' && endlessFirst.last.floorNumber === 11, '十层圆满后点祟试应直接进入无尽祟途第 11 层');
+  check(endlessFirst.last.affixId === 'frenzy' && endlessFirst.last.recordAvailable === true, '第 11 层应挂狂祟词缀且仍是新界首胜');
+  check(endlessFirst.kicker.includes('无尽祟途') && endlessFirst.floorLabel.includes('无尽 · 第 11 层'), '无尽战斗标题应显示无尽祟途与当前层数');
+  check(endlessFirst.affixBarVisible && endlessFirst.affixName === '狂祟', '无尽战斗应显示当前祟厄词条（第 11 层为狂祟）');
+  check(endlessFirst.rewardLabel === '新界' && endlessFirst.reward.replace(/,/g, '') === String(endlessFirst.last.reward), '无尽新界首胜应显示本层灵髓奖励');
+  await endlessPage.screenshot({ path: join(shots, 'm0-27-endless.png') });
+  const endlessRoundLog = [];
+  for (let floor = 11; floor <= 16; floor += 1) {
+    await endlessPage.waitForFunction((target) => {
+      const panel = document.getElementById('trial-panel');
+      const label = document.getElementById('trial-floor-label');
+      return Boolean(panel && !panel.hidden && label && label.textContent.includes(`第 ${target} 层`));
+    }, floor, { timeout: 5000 });
+    await endlessPage.waitForTimeout(90);
+    if (floor === 16) await endlessPage.screenshot({ path: join(shots, 'm0-29-endless-bulwark.png') });
+    const skipBtn = endlessPage.locator('#trial-skip');
+    if (await skipBtn.isVisible()) await skipBtn.click();
+    await endlessPage.waitForSelector('#trial-result:not([hidden])', { timeout: 4000 });
+    await endlessPage.waitForTimeout(100);
+    const round = await endlessPage.evaluate(() => ({
+      ...window.__endlessLogs.at(-1),
+      title: document.getElementById('trial-result-title').textContent,
+      rewardText: document.getElementById('trial-result-reward').textContent,
+      nextHidden: document.getElementById('trial-next').hidden,
+      nextText: document.getElementById('trial-next').textContent,
+    }));
+    endlessRoundLog.push(round);
+    check(round.mode === 'endless' && round.floorNumber === floor && round.victory === true, `无尽第 ${floor} 层应正常结算并胜利`);
+    check(round.firstClear === true && round.endlessBest === floor, `无尽新纪录应推进到第 ${floor} 层并发放首胜`);
+    check(round.recordAvailable === true, `无尽第 ${floor} 层应为可刷新纪录的新界`);
+    if (floor === 11) {
+      check(round.title === '新界已越' && round.rewardText.includes('新界首胜') && round.rewardText.includes('最高 11 层'), '第 11 层首胜结果应显示新界已越与最高 11 层');
+      await endlessPage.screenshot({ path: join(shots, 'm0-28-endless-victory.png') });
+    }
+    check(!round.nextHidden && round.nextText === '择签 · 下一层', `无尽第 ${floor} 层胜利后应提供择签下一层`);
+    if (floor < 16) {
+      await endlessPage.locator('#trial-next').click();
+      await endlessPage.waitForSelector('#trial-boon-overlay:not([hidden])', { timeout: 1000 });
+      await endlessPage.locator('#trial-boon-options button[data-boon="edge"]').click();
+    }
+  }
+  check(endlessRoundLog.slice(0, 5).every((round) => round.affixId === 'frenzy'), '无尽第 11–15 层应保持狂祟词缀');
+  check(endlessRoundLog[5].affixId === 'bulwark' && endlessRoundLog[5].affixName === '坚壁', '无尽第 16 层起应轮换为坚壁词缀');
+  check(endlessRoundLog.every((round, index) => round.boons.length === index), '无尽连续通关应逐层继承之前选择的吉签');
+  check(endlessRoundLog[5].boons.every((boon) => boon === 'edge'), '连续选择破锋签应记入本趟祟途吉签');
+  const endlessSumRewards = endlessRoundLog.reduce((sum, round) => sum + round.reward, 0);
+  const afterEndlessRun = await gameState(endlessPage);
+  check(afterEndlessRun.state.endlessBest === 16 && afterEndlessRun.state.towerCleared === 10, '无尽第 16 层胜利后 endlessBest 应为 16 且不影响十层 towerCleared');
+  check(afterEndlessRun.state.essence === endlessSumRewards, '无尽新界首胜灵髓应与各层奖励合计一致');
+  await endlessPage.locator('#trial-done').click();
+  await endlessPage.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
+  await endlessPage.waitForTimeout(120);
+  await endlessPage.reload({ waitUntil: 'networkidle', timeout: 30000 });
+  await endlessPage.waitForFunction(() => Boolean(window.__JIANMU?.game?.isBooted), undefined, { timeout: 30000 });
+  await endlessPage.waitForTimeout(300);
+  const afterEndlessReload = await gameState(endlessPage);
+  check(afterEndlessReload.state.endlessBest === 16 && afterEndlessReload.state.towerCleared === 10, '无尽最高层纪录应在刷新后保留');
+  check((await endlessPage.locator('#trial-btn').getAttribute('title')).includes('无尽祟途') && (await endlessPage.locator('#trial-btn').getAttribute('title')).includes('最高 16 层'), '通关祟试入口提示应显示已解锁无尽与最高纪录');
+  await endlessPage.evaluate(() => {
+    window.__endlessLogs = [];
+    window.__JIANMU.bus.on('trial-started', (payload) => {
+      window.__endlessLogs.push({
+        mode: payload.mode,
+        floorNumber: payload.floorNumber,
+        recordAvailable: payload.recordAvailable,
+        reward: payload.reward,
+        firstClear: payload.firstClear,
+        victory: payload.result.victory,
+        rounds: payload.result.rounds,
+        affixId: payload.affix?.id ?? null,
+        affixName: payload.affix?.name ?? '',
+        boons: [...payload.boons],
+        endlessBest: payload.endlessBest,
+        towerCleared: payload.state.towerCleared,
+      });
+    });
+  });
+  // 从五层碑重入：最高 16 层 → 从第 16 层出发，旧层不再发首胜。
+  await endlessPage.locator('#trial-btn').click();
+  await endlessPage.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+  await endlessPage.waitForTimeout(240);
+  const endlessReplay = await endlessPage.evaluate(() => ({
+    last: window.__endlessLogs.at(-1),
+    rewardLabel: document.getElementById('trial-reward-label').textContent,
+    reward: document.getElementById('trial-reward').textContent,
+    affixName: document.getElementById('trial-affix-name').textContent,
+    best: document.getElementById('trial-best').textContent,
+  }));
+  check(endlessReplay.last?.mode === 'endless' && endlessReplay.last.floorNumber === 16, '失败或止步后重入应从五层碑第 16 层出发');
+  check(endlessReplay.last.recordAvailable === false && endlessReplay.last.reward === 0, '重游已越过的旧层不应再发新界首胜灵髓');
+  check(endlessReplay.rewardLabel === '已越' && endlessReplay.reward === '0', '旧层战斗头部应标明已越、灵髓 0');
+  check(endlessReplay.last.affixId === 'bulwark' && endlessReplay.affixName === '坚壁', '重入第 16 层仍应面对同一坚壁词缀');
+  if (await endlessPage.locator('#trial-skip').isVisible()) await endlessPage.locator('#trial-skip').click();
+  await endlessPage.waitForSelector('#trial-result:not([hidden])', { timeout: 4000 });
+  await endlessPage.waitForTimeout(100);
+  const endlessReplayResult = await endlessPage.evaluate(() => ({
+    title: document.getElementById('trial-result-title').textContent,
+    reward: document.getElementById('trial-result-reward').textContent,
+    nextHidden: document.getElementById('trial-next').hidden,
+    done: document.getElementById('trial-done').textContent,
+  }));
+  check(endlessReplayResult.title === '祟退' && endlessReplayResult.reward.includes('此界已越') && !endlessReplayResult.reward.includes('灵髓 +'), '重游旧层胜利应显示此界已越且无首胜灵髓');
+  check(!endlessReplayResult.nextHidden && endlessReplayResult.done === '止步', '重游旧层胜利仍可继续择签或止步');
+  const replayState = await gameState(endlessPage);
+  check(replayState.state.endlessBest === 16, '重游旧层不改变最高 16 层纪录');
+  await endlessPage.locator('#trial-done').click();
+  await endlessPage.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
+  await endlessPage.waitForTimeout(120);
+  await endlessPage.screenshot({ path: join(shots, 'm0-30-endless-record.png') });
+  // 弱器装从五层碑重入 → 失败保留最高纪录，可再入祟途（从第 16 层出发，吉签已清空）。
+  await endlessPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.state.equipped = Array.from({ length: 12 }, () => null);
+    c.state.tempers = Array.from({ length: 12 }, () => 0);
+    c.state.rootLevel = 1;
+    c.state.realmLevel = 0;
+    c.state.cultivation = 0;
+    c.saveNow();
+    c.emitState('charges');
+  });
+  await endlessPage.waitForTimeout(150);
+  await endlessPage.locator('#trial-btn').click();
+  await endlessPage.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+  await endlessPage.waitForTimeout(230);
+  const endlessWeakStart = await endlessPage.evaluate(() => window.__endlessLogs.at(-1));
+  check(endlessWeakStart?.floorNumber === 16 && endlessWeakStart.mode === 'endless', '失败前仍从五层碑第 16 层出发');
+  if (await endlessPage.locator('#trial-skip').isVisible()) await endlessPage.locator('#trial-skip').click();
+  await endlessPage.waitForSelector('#trial-result:not([hidden])', { timeout: 4000 });
+  await endlessPage.waitForTimeout(100);
+  const endlessDefeat = await endlessPage.evaluate(() => ({
+    title: document.getElementById('trial-result-title').textContent,
+    reward: document.getElementById('trial-result-reward').textContent,
+    tip: document.getElementById('trial-tip').textContent,
+    retryHidden: document.getElementById('trial-retry').hidden,
+    retryText: document.getElementById('trial-retry').textContent,
+    nextHidden: document.getElementById('trial-next').hidden,
+    done: document.getElementById('trial-done').textContent,
+  }));
+  check(endlessDefeat.title === '力有不逮' || endlessDefeat.title === '劫数已尽', '弱器装挑战无尽高层应失败并显示败因');
+  check(endlessDefeat.reward.includes('最高 16 层保留') && !endlessDefeat.retryHidden && endlessDefeat.retryText === '再入祟途' && endlessDefeat.nextHidden, '无尽失败应保留最高纪录并显示再入祟途');
+  const afterEndlessDefeat = await gameState(endlessPage);
+  check(afterEndlessDefeat.state.endlessBest === 16 && afterEndlessDefeat.state.towerCleared === 10, '失败不得清空最高层纪录或十层圆满进度');
+  await endlessPage.screenshot({ path: join(shots, 'm0-31-endless-defeat.png') });
+  await endlessPage.locator('#trial-retry').click();
+  await endlessPage.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+  await endlessPage.waitForTimeout(230);
+  const endlessRetryStart = await endlessPage.evaluate(() => window.__endlessLogs.at(-1));
+  check(endlessRetryStart?.mode === 'endless' && endlessRetryStart.floorNumber === 16 && endlessRetryStart.boons.length === 0, '点再入祟途应从第 16 层重新开始且清空本趟吉签');
+  await endlessPage.locator('#trial-close').click();
+  await endlessPage.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
+  check(endlessErrors.length === 0, `无尽祟途流程不应有页面错误：${endlessErrors.join(' | ')}`);
+  await endlessContext.close();
 
   // v2 → v6：旧存档缺 tempers、器纹与属性，读入补默认并写回 v6，不丢进度。
   const migrationContext = await browser.newContext({
@@ -2131,6 +2339,20 @@ try {
           journeymanFrame: true,
           reloadPersisted: true,
         },
+        endlessTest: {
+          unlockTowerCleared: 10,
+          startFloor: 11,
+          floorsCleared: 16,
+          best: 16,
+          affixSequence: endlessRoundLog.map((round) => round.affixId),
+          boonsCarry: true,
+          rewardsTotal: endlessSumRewards,
+          oldFloorRewardZero: true,
+          checkpointReplayFloor: 16,
+          defeatKeptBest: true,
+          retryClearsBoons: true,
+          reloadPersisted: true,
+        },
         trialEssenceGain: afterTrialReload.state.essence - beforeTrial.state.essence,
         towerClearedAfterReload: afterTrialReload.state.towerCleared,
         rootProbabilityTitle: rootTitle,
@@ -2167,6 +2389,11 @@ try {
           'm0-24-mobile-journey.png',
           'm0-25-journey-all-claimed.png',
           'm0-26-journey-title.png',
+          'm0-27-endless.png',
+          'm0-28-endless-victory.png',
+          'm0-29-endless-bulwark.png',
+          'm0-30-endless-record.png',
+          'm0-31-endless-defeat.png',
         ],
       },
       null,

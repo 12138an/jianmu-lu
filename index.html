@@ -366,7 +366,7 @@
               </section>
               <section class="guide-step">
                 <span class="guide-num" aria-hidden="true">04</span>
-                <div><h3>祟试验道</h3><p>底部「祟试」是十层自动战斗：每层首通送灵髓与桃露，层间三签选一；终章镇祟王半血狂祟，通关可得「镇祟真人」称号与金框头像。卡关就回来换流派、换预设或补器阶。</p></div>
+                <div><h3>祟试验道</h3><p>底部「祟试」是十层自动战斗：每层首通送灵髓与桃露，层间三签选一；终章镇祟王半血狂祟，通关可得「镇祟真人」称号与金框头像。十层圆满后开启无尽祟途，每五层轮换祟厄，可一直向上挑战。卡关就回来换流派、换预设或补器阶。</p></div>
               </section>
             </div>
             <div class="guide-current">
@@ -479,9 +479,16 @@
           <div class="trial-card" role="dialog" aria-modal="true" aria-label="祟试">
             <button id="trial-close" type="button" class="trial-close" aria-label="退出祟试">×</button>
             <div class="trial-head">
-              <div class="trial-kicker">镇祟塔 · 祟试</div>
+              <div class="trial-kicker" id="trial-kicker">镇祟塔 · 祟试</div>
               <div class="trial-title"><span>祟试</span><b id="trial-floor-label">第 1 层 / 共 10 层</b></div>
-              <div class="trial-reward"><span>首胜</span>灵髓 <b id="trial-reward">30</b></div>
+              <div class="trial-reward"><span id="trial-reward-label">首胜</span>灵髓 <b id="trial-reward">30</b></div>
+            </div>
+            <div class="trial-affix-bar" id="trial-affix-bar" hidden>
+              <span class="trial-affix-glyph" id="trial-affix-glyph" aria-hidden="true">狂</span>
+              <span class="trial-affix-tag">祟厄</span>
+              <b class="trial-affix-name" id="trial-affix-name">狂祟</b>
+              <span class="trial-affix-desc" id="trial-affix-desc">敌方攻击 +15%</span>
+              <span class="trial-affix-best">最高 <b id="trial-best">0</b> 层</span>
             </div>
             <div class="trial-boons" id="trial-boons" hidden></div>
             <div class="trial-arena" id="trial-arena">
@@ -509,6 +516,7 @@
                 <button id="trial-done" type="button" class="trial-btn" hidden>退下</button>
                 <button id="trial-retry" type="button" class="trial-btn trial-btn--gold" hidden>再试一次</button>
                 <button id="trial-next" type="button" class="trial-btn trial-btn--gold" hidden>下一层</button>
+                <button id="trial-endless" type="button" class="trial-btn trial-btn--gold trial-btn--endless" hidden>踏入无尽</button>
               </div>
             </div>
             <div class="trial-result" id="trial-result" hidden>

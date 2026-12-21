@@ -2,7 +2,7 @@
 
 个人自娱的单机修仙放置游戏，项目与全部工作文件都在 **`D:\work\建木录`**。
 
-当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、21 条永久行记目标与「建木行者」称号/头像框、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
+当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、21 条永久行记目标与「建木行者」称号/头像框、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、通关后无尽祟途与每五层轮换的祟厄词缀、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
 
 > **本轮重做（2026-12-20）：** 按试玩反馈，从桌面仪表盘改成 **900×1600 的 9:16 竖屏**，尽量贴近《寻道大千》的主界面感觉：左上圆形头像 + 角色名 + 道行 + 灵髓资源；顶部传闻条；深青墨色林间主舞台（月轮、雾气、建木、小妖）；根脉名与境界盖在树根处；修为条（年轮）+ 右侧「养根」金钮；四维横排；4×3 十二器格 + 右侧最近所得竖列；底部四枚功能图标夹着正中央的圆形金色「砍树」大按钮。六项战斗属性仍收进「详细属性」面板，点四维横条或底部「属性」打开。
 >
@@ -74,6 +74,18 @@
 - **奖励**：每条手动领取，合计桃露 +40（受 30 上限影响，满额时只显示实际到账）与灵髓 +1020；领取后写入永久 `journeyClaimedMask` 并立即存档。领取前校验进度与领取位；掉落选择 / 祟试 / 新录 / 渡劫进行时不能领。全部 21 条领取完毕自动获得称号 **「建木行者」** 与行者头像框（`.hud-avatar.is-journeyman`，青金叶环光圈）；称号优先于镇祟塔圆满的「镇祟真人」，镇祟金框仍保留为底框，行者框叠亮。
 - **实现**：`rules.ts` 的 `JOURNEY_GROUPS / JOURNEY_GOALS / journeyGoalProgress / isJourneyGoalClaimed / isJourneyGoalComplete / journeyClaimableCount / journeyClaimedCount / isJourneyAllClaimed`；`GameState.journeyClaimedMask`（`createInitialState` 0，`parseSave` clamp 到 `(1<<21)-1`，旧档补 0，重置清空）；`EVENTS.uiClaimJourneyGoal`；`controller.onClaimJourneyGoal`（grantChopCharges + essence、saveNow、emit stateSync 'charges'、toast `行记「…」完成 · 桃露 +n · 灵髓 +m`）；HUD 字段/点击委托/滚动重绘/徽标/`isJourneyAllClaimed` 称号与头像框切换，Escape / 点击遮罩 / × 关闭，并与其他浮层互斥。`style.css` 末尾新增行记桌面样式（双列、860 宽卡）与手机单列（≤700px、全宽可滚）。
 - **自动验收**：手机 context 在 390×844 上打开行记（21 条 / 6 组）、卡片无横向溢出、砍一刀后徽标 =1、点领第一斧后 `mask&1=1`、灵髓 +8、toast 含「行记「第一斧」完成 · 桃露 +1 · 灵髓 +8」、汇总已领 1、× 关闭、刷新后 mask 仍为 1。独立桌面 context：新档 0 完成 0 领取且 21 个按钮全 disabled；注入全条件（十二器全圣品、全器纹/双流派、+10、9 根、真仙、通关、10 藏器、预设）后 21 可领、徽标 21；逐条点击 21 次后 mask=2097151、灵髓 +1020、汇总已领 21、称号「建木行者」、`.hud-avatar.is-journeyman` 存在、徽标隐藏；关闭并重载后 mask / 称号 / 头像框仍保留。截图 `m0-23-journey.png`（桌面新档行记）、`m0-24-mobile-journey.png`（手机领第一斧）、`m0-25-journey-all-claimed.png`（全部已领）、`m0-26-journey-title.png`（建木行者主屏）。summary 新增 `journeyTest {goals:21, groups:6, firstClaimMask:1, mobilePersistence:true, allClaimed:true, totalRewardEssence:1020, finalTitle:'建木行者', journeymanFrame:true, reloadPersisted:true}`。
+
+### 无尽祟途与祟厄词缀（通关十层后开启）
+
+- **解锁与入口**：`towerCleared` 达到 10（击败镇祟王）后，底部祟试快捷格副标题从下一层变为 **「无尽」**；点它直接进入无尽祟途。终章胜利结算多一个金色 **「踏入无尽」** 按钮（`#trial-endless`，原「下一层」按钮仍隐藏，保留「收下」）。第一趟从 **第 11 层** 出发。
+- **无限向上**：`endlessFloorDef(n)` 以镇祟王基数为底：生命 ×1.15^(n−10)、攻击/防御 ×1.10^(n−10)、敏捷 ×1.08^(n−10)；六项战斗属性从温和数值按层数线性爬升并封顶；九种普通祟影（窃叶魇…无相主）名字与字形循环，前缀「无尽·」。第 11 层狂祟约 55,200 血 / 2,910 攻 / 1,485 防 / 626 敏。
+- **祟厄词缀（每 5 层轮换）**：11–15 **狂祟**（敌方攻击 +15%）；16–20 **坚壁**（敌方生命 +25% · 防御 +15%）；21–25 **疾风**（敌方敏捷 +25% · 暴击 +5% · 闪避 +5%）；26–30 **蚀血**（敌方吸血 +8% · 反击 +6%）；之后循环。战斗顶栏 `#trial-affix-bar` 显示词缀字形 / 名称 / 描述与 `#trial-best` 最高纪录；结算战报首行也提示当前词缀。
+- **吉签与连续作战**：每层胜利仍三选一吉签（破锋 / 镇岳 / 流云），**本趟吉签继承并叠加**（HUD 显示 ×n）；点「择签 · 下一层」选择后直接开下一层。止步 / 关窗 / 刷新 / 重试会清空本趟吉签并回到五层碑。
+- **五层碑重入**：`endlessBest` 记录已越过的最高层（永久保存，失败不清零）。下一次出发层 `endlessCheckpointFloor(best)`：11–14→11、15→16、16–19→16、20→21，依此每五层一座碑。例：最高 16 层被击败后，再入从第 16 层出发（仍面对坚壁词缀），而不是从头爬。
+- **奖励与成长**：只有**刷新最高层的新界首胜**才发灵髓，`endlessFloorReward(n)=round(5200×1.18^(n−10))`（第 11 层 6,136、12 层 7,240…16 层 14,038）；重游已越过的旧层无首胜灵髓，但胜利仍计日课「试炼」并给修为。无尽胜利用 `trialCultivationGain(n)`（更高层更多）、计入每日试炼胜场；不增加桃露、不新增货币、不动 `towerCleared`。无作弊/无限奖励；失败无损失，只是本次结束。
+- **实现**：`rules.ts` 新增 `ENDLESS_START_FLOOR / ENDLESS_AFFIXES / endlessAffixForFloor / endlessFloorReward / endlessCheckpointFloor / endlessFloorDef`，`GameState.endlessBest`（初始 0；parseSave clamp 旧档默认0；重置清0）；`TrialStartedPayload` 新增 `mode:'tower'|'endless'`、`affix`、`recordAvailable`、`endlessBest`。`controller.onStartTrial` 在 `towerCleared>=10` 时切无尽并从 `endlessCheckpointFloor(endlessBest)` 出发；`startEndlessTrialNow` 纯模拟、新纪录才加灵髓、更新 `endlessBest` 与 `endlessFloor`，胜者置 `lastTrialCanContinue=true`；`onChooseTrialBoon` 复用 `startTrialNow` 分支，无尽时继续下一层；关闭/重试/重开清吉签与模式。HUD `onTrialStarted` 切换标题/奖励标签/词缀栏/最高纪录；`finishTrialPlayback` 无尽胜利显示「新界已越 / 祟退」、新界灵髓、最高层与「择签 · 下一层 + 止步」，失败显示「力有不逮 / 劫数已尽」、最高层保留、`再入祟途`；`nextTrial` 对无尽任意胜局开三签；`trial-endless` 仅普通终章首通显示；`applyState` 将通关后的快捷格副标题设为「无尽」，按钮 title 提示 `已清净，可挑战无尽祟途（最高 N 层）`。`style.css` 末尾新增赭红-深绿词缀条、金色踏入无尽按钮；手机端四维大字允许换行，避免高练度数值把左右两栏撑出卡片。
+- **手机与对手**：390×844 实测词缀条、`#trial-next`、`#trial-retry` 等可正常显示；超高练度数值换行后 card scrollWidth=clientWidth=376、无横向溢出。第 11–16 层测试用超高属性只做流程验收（截图中的巨大四维是测试注入），正式敌人成长与奖励按公式计算。
+- **自动验收**：smoke 独立 900×1600 context 注入通关状态与 12 件高属器 → 点 `#trial-btn` 直接 `mode:endless` 第 11 层，词缀 `frenzy`、标题「无尽祟途 · 每五层换一祟厄」、`recordAvailable=true`；点跳过演出后显示「新界已越 / 新界首胜 · 灵髓 +6,136 · 最高 11 层」与「择签 · 下一层」；连续 6 层（11→16）每层点 `trial-next` 后选 `edge` 吉签，逐层收集 `trial-started` payload：楼层递增、`firstClear=true`、`endlessBest=floor`、boons 长度 0→5 且全 edge；第 11–15 层 `affixId=frenzy`，16 层 `bulwark/坚壁`；总奖励 57,936 与 state.essence 一致；`towerCleared` 仍 10。点「止步」关闭并 reload → `endlessBest=16` 保留，`#trial-btn` title 含「无尽祟途」「最高 16 层」。重入从第 16 层出发，`recordAvailable=false/reward=0`，头部「已越 / 0」且仍坚壁；胜利显示「祟退 / 此界已越…」且无「灵髓 +」，最高仍16；关闭后清空装备再入（仍16层）→ 败北时最高16保留、显示「再入祟途」、下一层隐藏；点再入从16层开始且 `boons=[]`。截图 `m0-27-endless.png`（第11层狂祟战斗）、`m0-28-endless-victory.png`（第11层新界首胜）、`m0-29-endless-bulwark.png`（第16层坚壁+5签）、`m0-30-endless-record.png`（最高16主屏）、`m0-31-endless-defeat.png`（弱器装败北保留纪录）；summary 新增 `endlessTest {unlockTowerCleared:10, startFloor:11, floorsCleared:16, best:16, affixSequence:['frenzy'×5,'bulwark'], boonsCarry:true, rewardsTotal:57936, oldFloorRewardZero:true, checkpointReplayFloor:16, defeatKeptBest:true, retryClearsBoons:true, reloadPersisted:true}`。终章测试额外断言 `#trial-endless` 可见；快捷格副标题断言更新为「无尽」。
 
 也可以手动在 `D:\work\建木录` 下执行：
 
@@ -157,7 +169,7 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 
 ![镇祟王终局战：第 10 层半血进入狂祟阶段，敌方头像变红、攻击同步提升，战报记录祟爆重击](docs/screenshots/m0-17-boss.png)
 
-![通关十层后：主界面称号变为金色「镇祟真人」、头像带镇祟金框、祟试快捷格显示圆满](docs/screenshots/m0-18-victory.png)
+![通关十层后：主界面称号变为金色「镇祟真人」、头像带镇祟金框、祟试快捷格从圆满变为「无尽」](docs/screenshots/m0-18-victory.png)
 
 ![首次打开自动弹出的修行手札：四步路线与针对空白新档的「现在可以做什么」](docs/screenshots/m0-19-guide.png)
 
@@ -174,6 +186,16 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 ![全部 21 条行记领取完毕：汇总 21 / 21，所有目标已领](docs/screenshots/m0-25-journey-all-claimed.png)
 
 ![行记圆满主屏：称号变为「建木行者」，头像点亮青金叶环行者头像框](docs/screenshots/m0-26-journey-title.png)
+
+![无尽祟途第 11 层：顶部显示狂祟词缀（敌方攻击 +15%）、最高纪录与新界首胜奖励](docs/screenshots/m0-27-endless.png)
+
+![无尽第 11 层新界首胜：新界已越、灵髓 +6,136、最高 11 层，可择签往下一层或止步](docs/screenshots/m0-28-endless-victory.png)
+
+![无尽第 16 层：每五层轮换的坚壁词缀生效，本趟叠加的五张破锋签在战斗顶部显示](docs/screenshots/m0-29-endless-bulwark.png)
+
+![无尽止步后的主屏：祟试快捷格显示无尽，悬停提示已清净并可挑战无尽祟途](docs/screenshots/m0-30-endless-record.png)
+
+![无尽弱器装败北：祟途止于第 16 层，最高 16 层纪录保留，可点「再入祟途」从五层碑重来](docs/screenshots/m0-31-endless-defeat.png)
 
 > 以上截图由自动验收脚本截取；画面里的高额道行与灵髓是测试注入值，用来看 UI、树形、器纹与数值，不是正常开局。旧版横屏总览图 `m0-07-root-stages.jpg` 已随改版删除。
 
@@ -422,7 +444,7 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 | 8 | 蚀月蟾 | 吞月光的老蟾 | 1,600 | 吸血 20% · 反击 25% · 击晕 20% |
 | 9 | 无相主 | 塔顶没有面目的旧影 | 2,600 | 连击 35% · 暴击 18% · 击晕 17% · 吸血 12% · 反击 17% · 闪避 10% |
 
-- 只能按顺序挑战下一层；首通后 `towerCleared` +1，奖励自动入账并写入存档（十层首胜合计 **11,760 灵髓**（含镇祟王 5,200））。重打已清层或失败不发首胜。十层全部清净后快捷格显示「圆满」，再点可重游末层（没有首胜奖励）。
+- 只能按顺序挑战下一层；首通后 `towerCleared` +1，奖励自动入账并写入存档（十层首胜合计 **11,760 灵髓**（含镇祟王 5,200））。重打已清层或失败不发首胜。十层全部清净后快捷格显示「无尽」，再点直接踏入无尽祟途（详见下方「无尽祟途」）；终章胜利结算额外出现「踏入无尽」按钮。
 - 开战前按当前十二器、器阶与根脉计算玩家战斗单位；战斗是 `src/rules.ts` 里的纯函数 `simulateTrial()`，同一次战斗的所有回合先算好，再由 HUD 逐条演出。跨过结果演出时按「跳过演出」或 `Esc` 会直接落到最终结算（奖励已经结算）。
 
 ### 战斗规则（最小可实现版）
@@ -441,7 +463,7 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 - 打开后是「镇祟塔 · 祟试」圆角木牌：顶部层数与首胜奖励，中间左右两位对阵（字形圆徽、气血数字与进度条、攻/防/敏），中心是当前回合，下方为三条战报与操作区，右下有金色「下一层」。
 - 每次出手源侧向中间探身、目标侧受击抖动，并浮出 `-伤害`、`暴击`、`连击`、`反击`、`闪避`、`击晕`、`+吸血` 等文字；暴击用更亮的金色。气血条平滑缩短，低血量时提亮。
 - 分为十层设计过的敌人与各自的小句提示；每场开场战报写「祟试启 · …」。音效为 Web Audio 新合成的木石相击声、连击更脆的音色、暴击清音，以及胜负结算的上行/下行小调。
-- `×`、点暗色背景或 `Esc` 退出；胜负落定后分别是「再试一次」（败）或「下一层 + 收下」（首通胜）；`Esc` 在演出中先跳到结算，再按一次才关闭。调试按钮已从左下的快捷格移到左下角「调试 F1」小链接，不占主界面操作位。
+- `×`、点暗色背景或 `Esc` 退出；胜负落定后分别是「再试一次」（败）或「下一层 + 收下」（首通胜）；终章圆满多一个「踏入无尽」。无尽模式败北是「再入祟途 + 退下」，胜利是「择签 · 下一层 + 止步」；`Esc` 在演出中先跳到结算，再按一次才关闭。调试按钮已从左下的快捷格移到左下角「调试 F1」小链接，不占主界面操作位。
 
 ## 十二器：器纹、器匣与淬炼
 

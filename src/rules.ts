@@ -762,6 +762,88 @@ export const TRIAL_FLOORS: readonly TrialFloorDef[] = [
   },
 ];
 
+/** 无尽祟途：十层镇祟塔圆满后开启；第 11 层起无限向上，每 5 层轮换一种祟厄。 */
+export const ENDLESS_START_FLOOR = TRIAL_FLOORS.length + 1;
+export type EndlessAffixId = 'frenzy' | 'bulwark' | 'gale' | 'leech';
+export interface EndlessAffixDef {
+  id: EndlessAffixId;
+  glyph: string;
+  name: string;
+  desc: string;
+}
+export const ENDLESS_AFFIXES: readonly EndlessAffixDef[] = [
+  { id: 'frenzy', glyph: '狂', name: '狂祟', desc: '敌方攻击 +15%' },
+  { id: 'bulwark', glyph: '壁', name: '坚壁', desc: '敌方生命 +25% · 防御 +15%' },
+  { id: 'gale', glyph: '疾', name: '疾风', desc: '敌方敏捷 +25% · 暴击 +5% · 闪避 +5%' },
+  { id: 'leech', glyph: '蚀', name: '蚀血', desc: '敌方吸血 +8% · 反击 +6%' },
+];
+/** 每 5 层换一个词缀：11–15 狂祟、16–20 坚壁、21–25 疾风、26–30 蚀血，然后循环。 */
+export function endlessAffixForFloor(floorNumber: number): EndlessAffixDef {
+  const step = Math.max(0, Math.floor(floorNumber) - ENDLESS_START_FLOOR);
+  return ENDLESS_AFFIXES[Math.floor(step / 5) % ENDLESS_AFFIXES.length] ?? ENDLESS_AFFIXES[0];
+}
+/** 只有刷新最高层的“新界首胜”才发灵髓；重复经过旧层不发，避免在矮层反复刷取。 */
+export function endlessFloorReward(floorNumber: number): number {
+  const step = Math.max(0, Math.floor(floorNumber) - TRIAL_FLOORS.length);
+  return Math.round(5200 * Math.pow(1.18, step));
+}
+/**
+ * 失败后从最近一块五层碑重新出发：
+ * 最高已过 11–14 层 → 第 11 层；15 → 16；16–19 → 16；20 → 21；后续依此类推。
+ */
+export function endlessCheckpointFloor(endlessBest: number): number {
+  const best = Math.max(0, Math.trunc(Number.isFinite(endlessBest) ? endlessBest : 0));
+  if (best < ENDLESS_START_FLOOR) return ENDLESS_START_FLOOR;
+  return Math.max(ENDLESS_START_FLOOR, Math.floor(best / 5) * 5 + 1);
+}
+/**
+ * 生成第 N 层（N≥11）的无尽祟影：以镇祟王的基数为底按层数成长，
+ * 轮换九种普通祟影的名字与字形，并叠加一个词缀。第 11 层狂祟约 5.6 万血 / 2900 攻。
+ */
+export function endlessFloorDef(floorNumber: number): TrialFloorDef {
+  const floor = Math.max(ENDLESS_START_FLOOR, Math.trunc(Number.isFinite(floorNumber) ? floorNumber : ENDLESS_START_FLOOR));
+  const step = floor - TRIAL_FLOORS.length;
+  const templates = TRIAL_FLOORS.slice(0, -1);
+  const template = templates[(step - 1) % templates.length] ?? templates[0];
+  const base = TRIAL_FLOORS[TRIAL_FLOORS.length - 1].enemy.stats;
+  const affix = endlessAffixForFloor(floor);
+  const stats: ItemStats = trialStats({
+    hp: Math.round(base.hp * Math.pow(1.15, step)),
+    attack: Math.round(base.attack * Math.pow(1.10, step)),
+    defense: Math.round(base.defense * Math.pow(1.10, step)),
+    agility: Math.round(base.agility * Math.pow(1.08, step)),
+    combo: Math.min(BATTLE_STAT_CAPS.combo, 0.20 + 0.015 * step),
+    crit: Math.min(BATTLE_STAT_CAPS.crit, 0.08 + 0.01 * step),
+    stun: Math.min(BATTLE_STAT_CAPS.stun, 0.08 + 0.005 * step),
+    dodge: Math.min(BATTLE_STAT_CAPS.dodge, 0.04 + 0.006 * step),
+    lifesteal: Math.min(BATTLE_STAT_CAPS.lifesteal, 0.05 + 0.004 * step),
+    counter: Math.min(BATTLE_STAT_CAPS.counter, 0.08 + 0.006 * step),
+  });
+  if (affix.id === 'frenzy') stats.attack = Math.round(stats.attack * 1.15);
+  else if (affix.id === 'bulwark') {
+    stats.hp = Math.round(stats.hp * 1.25);
+    stats.defense = Math.round(stats.defense * 1.15);
+  } else if (affix.id === 'gale') {
+    stats.agility = Math.round(stats.agility * 1.25);
+    stats.crit = Math.min(BATTLE_STAT_CAPS.crit, stats.crit + 0.05);
+    stats.dodge = Math.min(BATTLE_STAT_CAPS.dodge, stats.dodge + 0.05);
+  } else if (affix.id === 'leech') {
+    stats.lifesteal = Math.min(BATTLE_STAT_CAPS.lifesteal, stats.lifesteal + 0.08);
+    stats.counter = Math.min(BATTLE_STAT_CAPS.counter, stats.counter + 0.06);
+  }
+  return {
+    reward: endlessFloorReward(floor),
+    hint: `无尽祟途 · 第 ${floor} 层 · 祟厄「${affix.name}」：${affix.desc}`,
+    enemy: {
+      name: `无尽·${template.enemy.name}`,
+      title: `祟途旧影 · 第 ${floor} 层`,
+      glyph: template.enemy.glyph,
+      color: template.enemy.color,
+      stats,
+    },
+  };
+}
+
 /** 祟试层间三选一：只在本次祟途临时生效的小祝福，关闭/重开祟试或重试即清空。 */
 export type TrialBoonId = 'edge' | 'guard' | 'wind';
 export interface TrialBoonDef {
@@ -1097,6 +1179,8 @@ export interface GameState {
   journeyClaimedMask: number;
   /** 祟试已经通过的最低层数（0 = 尚未开张，1 = 第一层已过，…，10 = 十层皆净 / 镇祟塔圆满）。 */
   towerCleared: number;
+  /** 无尽祟途已经越过的最高层数（0 = 尚未越界；11 = 第 11 层已过）；失败不清零。 */
+  endlessBest: number;
   /** 藏器匣：替换下来的旧遗物自动收入这里（最多 STASH_CAPACITY 件）。 */
   stash: Item[];
   /** 三套换装预设：保存整套十二器与器位器阶；null 表示空预设。 */
@@ -1263,6 +1347,7 @@ export function createInitialState(): GameState {
     dailyClaimedMask: 0,
     journeyClaimedMask: 0,
     towerCleared: 0,
+    endlessBest: 0,
     stash: [],
     gearPresets: Array.from({ length: GEAR_PRESET_COUNT }, () => null),
     autoChop: false,
@@ -1649,6 +1734,7 @@ function parseSave(raw: unknown): GameState | null {
     dailyClaimedMask: clampInt(raw.dailyClaimedMask, 0, (1 << DAILY_TASKS.length) - 1, 0),
     journeyClaimedMask: clampInt(raw.journeyClaimedMask, 0, JOURNEY_FULL_MASK, 0),
     towerCleared,
+    endlessBest: clampInt(raw.endlessBest, 0, Number.MAX_SAFE_INTEGER, 0),
     stash,
     gearPresets,
     autoChop: raw.autoChop === true,
