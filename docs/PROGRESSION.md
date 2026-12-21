@@ -1,6 +1,6 @@
 # 《建木录》成长与节奏设计
 
-> 状态：v0.16（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
+> 状态：v0.17 / 应用版 v0.3.0（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + Android WebView 应用 / GitHub Pages / 检查更新 + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
 > 目标：让玩家在“叩木 → 得物 → 变强 → 解锁新东西 → 再叩木”的循环里，持续感到自己在成长；节奏循序渐进，不靠付费、打卡或数值墙拖时间。
 > 适用范围：单人桌面游戏。无联网、无账号、无内购、无广告、无 PVP。
 > 长期产品蓝本：《寻道大千》。后续界面布局、信息层级、属性结构与成长玩法的完善默认以它为参照，不用再次提醒；只借鉴结构与节奏，数值、命名、素材与视觉仍原创。
@@ -445,6 +445,16 @@
 - 上下文提示 `#coach-tip`（原 `.control-hint`，底部左侧）：无装备未砍「点大斧砍树…掉落后先择器」；无装备已砍「遗物已掉落…替换」；未领日课「今日日课有奖可领…」；修为满「修为已满…渡劫」；桃露0「桃露用尽…」；stash>0「藏器匣有 N 件旧器…」；默认「点树 / 空格 / 大斧砍树」。日课/渡劫/桃露用尽设置 `.is-attention` 亮金；`updateCoachTip(state)` 在 applyState 调用，`renderGuideAdvice` 在手札开着时同步。
 - 验收：`waitForGame` 首次返回 `guideAutoOpened=true` 并自动点 CTA（避免阻断旧流程，迁移 context 同理）；专项重开 `#guide-btn` → 4 个 `.guide-step`、空白建议、「Space 不砍树」、CTA 关闭并写 localStorage `'1'`；截图 `m0-19-guide.png`。日课未领、修为满、stash=1 时分别断言 coach-tip 对应文案。summary 新增 `guideTest {autoOpened:true,steps:4,coachTip:…}`；screenshots 新增 `m0-19-guide.png`。
 
+
+﻿### 4.17 Android 应用、GitHub Pages 托管与检查更新（v0.3.0，2026-12-21）
+
+- 痛点：手机无法访问电脑的 127.0.0.1:5173，且局域网还被 Windows 防火墙/public 网络挡住；用户要求做成应用并能检查更新、以后无需反复下安装包。方案：**原生 Android WebView 壳（`android/`）加载 GitHub Pages 的网页**；以后日常更新只更新 Pages，游戏在手札底部「检查更新」或自动检查到版本变化后点金色更新胶囊刷新，不用重装 APK。壳或权限变化才需要重发 APK。
+- 更新：`vite.config.ts` 的 `jianmu-version-manifest` 在 dev 中间件 + build 生成 `dist/version.json`（version/build/builtAt/notes；build=`VITE_BUILD_ID || GITHUB_SHA || dev-<timestamp>`），define `__APP_VERSION__ / __BUILD_ID__ / __BUILD_TIME__`；`package.json` 0.3.0。`src/update.ts` 自动检查（加载1.8s后、visibilitychange 30s节流、每5分钟）与手动 `#update-btn`（在手札 footer `.guide-foot-actions`）：最新→toast「已是最新版本 · v0.3.0」，有新版→toast「发现新版本 … 正在更新…」350ms 后带 `?v=<build>` 重载，失败→warn toast；自动发现新版显示 `#update-pill`「发现新版本 9.9.9 · 点此更新」，点击重载，同 build 隐藏；`window.__JIANMU.update` 暴露当前 version/build/builtAt。smoke 以 route stub 测完整更新流并截 `m0-20-update.png`。
+- Android 壳：`com.jianmulu.app.MainActivity` WebView 加载 `https://12138an.github.io/jianmu-lu/?launch=<ms>`；设置 JS/DOM storage/database/media/禁缩放/UA；只允许 HTTPS 与 GAME_HOST，站外交系统浏览器；onReceivedError/onReceivedHttpError(main frame) 显示本地 `assets/offline.html`，其「重新连接」经 JavascriptInterface `JianmuApp.retry()` → loadGame；onPageFinished 成功 https 清 showingOffline；onResume/onPause 转发 WebView；竖屏；Theme.Material.NoActionBar 深青状态栏；图标为本地 Pillow 原创深青金环「录」字；minSdk24 targetSdk34 compileSdk35；versionName 0.3.0 / versionCode 1。无 Capacitor。
+- GitHub 仓库与自动化：`https://github.com/12138an/jianmu-lu`（public）；`deploy-pages.yml` push main → pnpm10 install --frozen-lockfile → `pnpm build`（env VITE_BUILD_ID=github.sha、notes=head_commit.message）→ configure-pages@v5 / upload-pages-artifact@v3 → deploy-pages@v4；`build-android.yml` push android/** 或 dispatch → setup-java@v5 temurin17 → gradle/actions/setup-gradle@v4 gradle 8.9 → `gradle assembleDebug --no-daemon`（ANDROID_HOME=/usr/local/lib/android/sdk）→ upload-artifact@v4 `jianmu-lu-android-debug`。**去掉 `android-actions/setup-android@v3`**（runner 的 cmdline-tools 16 报缺 tools 包失败）。首次 run 失败，修正后 Android run 50727175018 success（artifact APK 98,536 bytes）；Pages e4e4c4f 已上线；Release v0.3.0 asset `jianmu-lu-android-v0.3.0.apk` 已上传（本地 release/ 同文件 + sha256；SHA-256 be1c7dfb228db6be36c2216c52d7f7b8ed1761f18c5c032d90e1616e222d9989）。实站 Playwright 验证 http 200 / version 0.3.0 / 自动弹出手札 / 检查更新 toast / 无 pageerror。
+- 发布工具：`github-login.cmd`/`scripts/github-login.ps1`（用户一次性粘贴 classic PAT，本地隐藏输入保存 `.tools/github-token.txt`，不入库；本次用户已登录 12138an）；`scripts/publish-github.ps1`（须用 `powershell.exe -ExecutionPolicy Bypass -File ...` 绕过本机 Restricted；ASCII-only；REST API 无 git：验证账号→建 public repo→**empty repo 先用 PUT contents/.gitkeep 播种 main（否则 /git/blobs 409）**→构建→逐文件基64 blobs/tree/commit/force update main→启用 Pages build_type workflow）。上传 67 文件约18.6MB；已包含 README/docs/android/publish 工具。以后流程：改代码 → tsc/build/smoke → 运行 publish 脚本 → Pages 自动部署 → 手机更新。
+- 局限与提示：第一次仍需把 APK 传到手机安装（可在手机打开 GitHub Release asset URL 或由电脑传文件）；Android 安装未知来源需用户允许。APK 是 debug 签名（Actions runner 自动签），未在实体手机上运行过，目前只有 GitHub Actions 构建成功 + zip 完整性检查；如手机安装/运行有错误需据实排查。网页端仍是原 5173 实时版，不随 Pages 离线。手机连 GitHub Pages 使用互联网，不再需要与电脑同 Wi-Fi。
+
 ---
 
 ## 5. 中后期系统设计
@@ -586,6 +596,7 @@
 - [x] 镇祟王终章：第10层镇祟王半血狂祟（攻×1.3、吸血+10%）、每三次出手祟爆重击×1.5；HUD 狂祟阶段敌方红棕高亮、飘字、战报、敌方攻击同步；首通灵髓5200+桃露3；通关后 `#honor-title=镇祟真人`、金色称号、金框头像、trial-tile 圆满、终章结果「镇祟塔圆满」且无下一层按钮。自动验收 bossTest victory/rounds24/phase1/heavy7/towerCleared10；截图 `m0-17-boss.png`、`m0-18-victory.png`。
 - [x] 基础版打磨：首次 `#guide-panel` 修行手札（四步+动态建议），`localStorage jianmu-guide-seen-v1` 已读；底部 `#guide-btn` 重开、Space 不砍树；`#coach-tip` 随空白新档/未穿遗物/未领日课/可渡劫/桃露不足/藏器有旧器切换。验收主首 `guideAutoOpened=true`、4步、建议含先点大斧、CTA 写已读；日课/境界/藏器分别断言提示文案；截图 `m0-19-guide.png`。
 - [x] 基础版打磨·键盘与动效：Space 守卫覆盖全部面板/演出且不劫持聚焦交互控件；关闭浮层统一 `releaseFocus()` 释放焦点（否则 Esc 关闭后空格会重开入口按钮）；`:focus-visible` 金边、触控 `touch-action: manipulation`；`prefers-reduced-motion` 下 CSS 去除手札/藏器/渡劫/三签入场动画与流光呼吸闪白，ChopScene 跳过斧光与闪屏震屏；验收 character-panel 打开 Space 不砍、Esc 后顺序正常，reduced-motion 中 `.guide-panel` animationName==='none'。尚待：真实新档完整试玩调数值、小屏字号适配。
+- [x] Android 应用与检查更新 v0.3.0：WebView 原生壳加载 https://12138an.github.io/jianmu-lu/，离线回退；version.json 构建指纹 + 手札「检查更新」+ 自动检查/金色更新胶囊 `?v=<build>` 重载；GitHub Actions 自动部署 Pages 与构建 APK artifact；Release v0.3.0 APK 已上传；实站验证 200/版本/更新 toast/无报错。
 - [x] 12 个部位与 9 档品质都能出现（调试面板可强制高品质方便验证）。
 - [x] 换装、分解灵髓、道行滚动正确；刷新后进度保留（本地存档）。
 - [x] 顶部栏清楚显示道行、桃露余量、灵髓、已叩、已得；树根处显示年轮/掉率、根脉阶位与下一阶解锁；主界面下方显示十二器与最近所得。
