@@ -2425,12 +2425,18 @@ try {
   let battleSkillPersisted = false;
   let battleMobileFit = false;
   let battlePrepOptions = 0;
+  let battleBulwarkTriggered = false;
+  let battleInterruptTriggered = false;
+  let battleIntentPreview = false;
 
   const attachBattleLogs = async (page) => page.evaluate(() => {
     window.__battleLogs = [];
     window.__prepLogs = [];
     window.__JIANMU.bus.on('trial-prepared', (payload) => {
-      window.__prepLogs.push({ floor: payload.floorNumber, skillId: payload.skillId, mode: payload.mode, enemy: payload.floor.enemy.name });
+      window.__prepLogs.push({
+        floor: payload.floorNumber, skillId: payload.skillId, mode: payload.mode,
+        enemy: payload.floor.enemy.name, intent: payload.intent ? payload.intent.name : null,
+      });
     });
     window.__JIANMU.bus.on('trial-started', (payload) => {
       window.__battleLogs.push({
@@ -2439,6 +2445,9 @@ try {
         skillEvents: payload.result.events.filter((event) => event.kind === 'skill').map((event) => ({
           round: event.round, text: event.text, damage: event.damage, heal: event.heal, hpPlayer: event.hpPlayer,
         })),
+        intentEvents: payload.result.events.filter((event) => event.kind === 'intent').map((event) => ({ round: event.round, text: event.text })),
+        shieldHits: payload.result.events.filter((event) => event.shield > 0).length,
+        playerShield: payload.result.playerShield,
       });
     });
   });
@@ -2465,9 +2474,22 @@ try {
     battleLogs: window.__battleLogs,
     resultHidden: document.getElementById('trial-result').hidden,
   }));
+  const battlePrepIntent = await battlePage.evaluate(() => ({
+    hidden: document.getElementById('trial-prep-intent').hidden,
+    text: document.getElementById('trial-prep-intent').textContent ?? '',
+  }));
   battlePrepOptions = battlePrep.options.length;
-  check(battlePrep.panel && !battlePrep.prepHidden && battlePrep.options.length === 3 && battlePrep.battleLogs.length === 0, '正式点祟试应先进入战前择策，不直接模拟战斗');
-  check(battlePrep.options[0]?.id === 'sunder' && battlePrep.options[0]?.selected && battlePrep.options.some((option) => option.id === 'renewal') && battlePrep.options.some((option) => option.id === 'aegis'), '新档战前应有三张战策卡，默认选中破军');
+  check(battlePrep.panel && !battlePrep.prepHidden && battlePrep.options.length === 5 && battlePrep.battleLogs.length === 0, '正式点祟试应先进入战前择策（五策），不直接模拟战斗');
+  check(
+    battlePrep.options[0]?.id === 'sunder' && battlePrep.options[0]?.selected
+      && ['renewal', 'aegis', 'bulwark', 'interrupt'].every((id) => battlePrep.options.some((option) => option.id === id)),
+    '新档战前应有五张战策卡（破军/回春/镇岳/磐石/截脉），默认选中破军',
+  );
+  check(
+    battlePrepIntent.hidden && battlePrep.prepLogs[0]?.intent === null
+      && battlePrep.options.some((option) => option.id === 'interrupt' && option.text.includes('此层无意图可截')),
+    '第 1 层敌人不亮意图：战前不显示意图条，截脉卡应提示此层无意图可截',
+  );
   check(battlePrep.title.includes('第 1 层') && battlePrep.sub.includes('窃叶魇') && battlePrep.prepLogs.length === 1 && battlePrep.prepLogs[0].skillId === 'sunder', '战前页面应显示敌方情报与当前战策，且尚未开始战斗');
   await battlePage.screenshot({ path: join(shots, 'm0-43-trial-prep.png') });
   await battlePage.locator('.trial-skill[data-skill="renewal"]').click();
@@ -2636,8 +2658,8 @@ try {
       start: { left: start.left, right: start.right, top: start.top, bottom: start.bottom },
     };
   });
-  battleMobileFit = battleMobilePrep.width <= 390 && battleMobilePrep.sheetOverflow <= 1 && battleMobilePrep.cards.length === 3 && battleMobilePrep.cards.every((card) => card.left >= 0 && card.right <= 390) && battleMobilePrep.start.left >= 0 && battleMobilePrep.start.right <= 390 && battleMobilePrep.start.bottom <= 844;
-  check(battleMobileFit, '手机战前择策三张卡、按钮应在 390×844 内且不横向溢出');
+  battleMobileFit = battleMobilePrep.width <= 390 && battleMobilePrep.sheetOverflow <= 1 && battleMobilePrep.cards.length === 5 && battleMobilePrep.cards.every((card) => card.left >= 0 && card.right <= 390) && battleMobilePrep.start.left >= 0 && battleMobilePrep.start.right <= 390 && battleMobilePrep.start.bottom <= 844;
+  check(battleMobileFit, '手机战前择策五张卡、按钮应在 390×844 内且不横向溢出');
   await battleMobilePage.screenshot({ path: join(shots, 'm0-46-mobile-trial-prep.png') });
   await battleMobilePage.locator('.trial-skill[data-skill="renewal"]').tap();
   await battleMobilePage.waitForTimeout(140);
@@ -2659,11 +2681,110 @@ try {
   check(battleMobileErrors.length === 0, `手机战策流程不应有页面错误：${battleMobileErrors.join(' | ')}`);
   await battleMobileContext.close();
 
+  // 5) 读招 + 截脉：第 5 层铜炉祟每第 3 击前亮出「蓄势」；战前情报应写出意图，选截脉应截断预告并反震。
+  const interruptContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const interruptPage = await interruptContext.newPage();
+  const interruptErrors = [];
+  interruptPage.on('pageerror', (error) => interruptErrors.push(`pageerror: ${error.message}`));
+  await interruptPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(interruptPage);
+  await interruptPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.setAutoStartTrial(false);
+    c.state.towerCleared = 4;
+    c.state.equipped = Array.from({ length: 12 }, (_, index) => index === 0 ? {
+      id: 'intent-test-blade', slotId: 0, qualityIndex: 2, name: '试炼·照势刃', power: 300, rune: 'crit',
+      stats: { attack: 300, hp: 8000, defense: 200, agility: 120, combo: 0, crit: 0, stun: 0, dodge: 0, lifesteal: 0, counter: 0 }, locked: false,
+    } : null);
+    c.state.tempers = Array.from({ length: 12 }, () => 0);
+    c.saveNow();
+    c.emitState('charges');
+  });
+  await attachBattleLogs(interruptPage);
+  await interruptPage.locator('#trial-btn').click();
+  await interruptPage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await interruptPage.waitForTimeout(200);
+  const interruptPrep = await interruptPage.evaluate(() => ({
+    intentHidden: document.getElementById('trial-prep-intent').hidden,
+    intentText: document.getElementById('trial-prep-intent').textContent ?? '',
+    interruptCard: document.querySelector('.trial-skill[data-skill="interrupt"]')?.textContent ?? '',
+    prepLogs: window.__prepLogs,
+  }));
+  battleIntentPreview = !interruptPrep.intentHidden && interruptPrep.intentText.includes('蓄势') && interruptPrep.intentText.includes('每第 3 击前')
+    && interruptPrep.prepLogs[0]?.intent === '蓄势' && !interruptPrep.interruptCard.includes('此层无意图可截');
+  check(battleIntentPreview, '第 5 层战前情报应显示敌方意图「蓄势」及其规则，截脉卡不再提示无意图可截');
+  await interruptPage.screenshot({ path: join(shots, 'm0-48-trial-intent-prep.png') });
+  await interruptPage.locator('.trial-skill[data-skill="interrupt"]').click();
+  await interruptPage.locator('#trial-prep-start').click();
+  await interruptPage.waitForFunction(() => window.__battleLogs.length === 1, undefined, { timeout: 2500 });
+  const interruptLog = await interruptPage.evaluate(() => window.__battleLogs[0]);
+  const interruptEvent = interruptLog.skillEvents.find((event) => event.text.includes('断势诀'));
+  const interruptCounter = interruptLog.skillEvents.find((event) => event.text.includes('断势诀') && event.damage > 0);
+  battleInterruptTriggered = interruptLog.skillId === 'interrupt' && interruptLog.intentEvents.length >= 1 && Boolean(interruptEvent) && Boolean(interruptCounter);
+  check(
+    battleInterruptTriggered && interruptLog.intentEvents.every((event) => event.text.includes('蓄势')),
+    '敌方应亮出「蓄势」预告，截脉应截断预告并反震一击',
+  );
+  await interruptPage.waitForSelector('#trial-skip:not([hidden])', { timeout: 2000 });
+  await interruptPage.locator('#trial-skip').click();
+  await interruptPage.waitForSelector('#trial-result:not([hidden])', { timeout: 2500 });
+  const interruptResult = await interruptPage.evaluate(() => ({
+    count: document.getElementById('trial-skill-count')?.textContent ?? '',
+    skillName: document.getElementById('trial-skill-name')?.textContent ?? '',
+  }));
+  check(interruptResult.skillName.includes('截脉') && interruptResult.count === `已触发 ${interruptLog.skillEvents.length} 次`, '截脉战斗结算应显示战策名与触发次数');
+  await interruptPage.screenshot({ path: join(shots, 'm0-49-trial-interrupt.png') });
+  await interruptPage.locator('#trial-close').click();
+  await interruptPage.waitForTimeout(120);
+  check(interruptErrors.length === 0, `读招/截脉流程不应有页面错误：${interruptErrors.join(' | ')}`);
+  await interruptContext.close();
+
+  // 6) 磐石：入阵凝出罡气，优先抵消伤害（承伤事件应带 shield）。
+  const bulwarkContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const bulwarkPage = await bulwarkContext.newPage();
+  const bulwarkErrors = [];
+  bulwarkPage.on('pageerror', (error) => bulwarkErrors.push(`pageerror: ${error.message}`));
+  await bulwarkPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(bulwarkPage);
+  await bulwarkPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    c.setAutoStartTrial(false);
+    c.state.towerCleared = 4;
+    c.state.equipped = Array.from({ length: 12 }, (_, index) => index === 0 ? {
+      id: 'bulwark-test-blade', slotId: 0, qualityIndex: 2, name: '试炼·守势刃', power: 300, rune: 'crit',
+      stats: { attack: 200, hp: 6000, defense: 150, agility: 60, combo: 0, crit: 0, stun: 0, dodge: 0, lifesteal: 0, counter: 0 }, locked: false,
+    } : null);
+    c.state.tempers = Array.from({ length: 12 }, () => 0);
+    c.saveNow();
+    c.emitState('charges');
+  });
+  await attachBattleLogs(bulwarkPage);
+  await bulwarkPage.locator('#trial-btn').click();
+  await bulwarkPage.waitForSelector('#trial-prep-overlay:not([hidden])', { timeout: 2000 });
+  await bulwarkPage.locator('.trial-skill[data-skill="bulwark"]').click();
+  await bulwarkPage.locator('#trial-prep-start').click();
+  await bulwarkPage.waitForFunction(() => window.__battleLogs.length === 1, undefined, { timeout: 2500 });
+  const bulwarkLog = await bulwarkPage.evaluate(() => window.__battleLogs[0]);
+  const bulwarkEvent = bulwarkLog.skillEvents.find((event) => event.text.includes('不动罡'));
+  battleBulwarkTriggered = bulwarkLog.skillId === 'bulwark' && Boolean(bulwarkEvent) && bulwarkLog.shieldHits >= 1;
+  check(battleBulwarkTriggered, '磐石战策入阵应凝出罡气，并在承伤时优先抵消伤害');
+  await bulwarkPage.waitForSelector('#trial-skip:not([hidden])', { timeout: 2000 });
+  await bulwarkPage.locator('#trial-skip').click();
+  await bulwarkPage.waitForSelector('#trial-result:not([hidden])', { timeout: 2500 });
+  await bulwarkPage.screenshot({ path: join(shots, 'm0-50-trial-bulwark.png') });
+  await bulwarkPage.locator('#trial-close').click();
+  await bulwarkPage.waitForTimeout(120);
+  check(bulwarkErrors.length === 0, `磐石战策流程不应有页面错误：${bulwarkErrors.join(' | ')}`);
+  await bulwarkContext.close();
+
   const battleTest = {
     prepOptions: battlePrepOptions,
     renewalTriggered: battleRenewalTriggered,
     sunderTriggered: battleSunderTriggered,
     aegisTriggered: battleAegisTriggered,
+    bulwarkTriggered: battleBulwarkTriggered,
+    interruptTriggered: battleInterruptTriggered,
+    intentPreview: battleIntentPreview,
     nextFloorPrepared: battleNextFloorPrepared,
     skillPersisted: battleSkillPersisted,
     mobileFit: battleMobileFit,
@@ -3224,6 +3345,9 @@ try {
           'm0-45-trial-aegis.png',
           'm0-46-mobile-trial-prep.png',
           'm0-47-boot-splash.png',
+          'm0-48-trial-intent-prep.png',
+          'm0-49-trial-interrupt.png',
+          'm0-50-trial-bulwark.png',
         ],
       },
       null,

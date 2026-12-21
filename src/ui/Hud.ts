@@ -2309,6 +2309,7 @@ export class Hud {
     const enemy = payload.floor.enemy;
     const affixNote = payload.affix ? ` 祟厄「${payload.affix.name}」：${payload.affix.desc}` : '';
     this.trialPrepSubEl.textContent = `${enemy.name}「${enemy.title}」挡在阵前。${payload.floor.hint}${affixNote}`;
+    this.renderTrialPrepIntent(payload.intent);
     this.renderTrialSkillOptions();
     this.trialPrepOverlayEl.hidden = false;
     byId<HTMLButtonElement>('trial-prep-start').disabled = false;
@@ -2316,8 +2317,34 @@ export class Hud {
     this.renderTrialBoons([]);
   };
 
+  /** 战前情报：这一层敌人会不会亮出意图（读招），亮哪一种。 */
+  private renderTrialPrepIntent(intent: TrialPreparedPayload['intent']): void {
+    const el = byId('trial-prep-intent');
+    el.replaceChildren();
+    if (!intent) {
+      el.hidden = true;
+      return;
+    }
+    const glyph = document.createElement('span');
+    glyph.className = 'trial-prep-intent-glyph';
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.textContent = intent.glyph;
+    const tag = document.createElement('span');
+    tag.className = 'trial-prep-intent-tag';
+    tag.textContent = '敌方意图';
+    const name = document.createElement('b');
+    name.className = 'trial-prep-intent-name';
+    name.textContent = intent.name;
+    const desc = document.createElement('span');
+    desc.className = 'trial-prep-intent-desc';
+    desc.textContent = intent.desc;
+    el.append(glyph, tag, name, desc);
+    el.hidden = false;
+  }
+
   private renderTrialSkillOptions(): void {
     this.trialPrepOptionsEl.replaceChildren();
+    const intent = this.activeTrialPrep?.intent ?? null;
     for (const skill of TRIAL_SKILLS) {
       const selected = skill.id === this.trialPrepSelection;
       const button = document.createElement('button');
@@ -2345,7 +2372,9 @@ export class Hud {
       desc.textContent = skill.desc;
       const trigger = document.createElement('span');
       trigger.className = 'trial-skill-trigger';
-      trigger.textContent = `触发 · ${skill.trigger}`;
+      // 截脉只对会亮出意图的层有效：没有意图的层直接把话说明白，避免玩家白选。
+      const noIntentNote = skill.id === 'interrupt' && !intent ? '（此层无意图可截）' : '';
+      trigger.textContent = `触发 · ${skill.trigger}${noIntentNote}`;
       info.append(head, desc, trigger);
       const chosen = document.createElement('span');
       chosen.className = 'trial-skill-chosen';
@@ -2498,6 +2527,17 @@ export class Hud {
       this.appendTrialLog(`第${event.round}回合`, event.text, 'phase');
       return;
     }
+    if (event.kind === 'intent') {
+      // 读招：敌方亮出意图，下一击按预告结算（截脉可当场截断）。
+      this.flashTrialClass(sourceSide, 'is-acting', 420);
+      const intentName = /「(.+?)」/.exec(event.text)?.[1] ?? '意图';
+      this.spawnTrialFloat(sourceSide, `意图「${intentName}」`, 'intent');
+      byId('trial-tip').textContent = `${event.text}。可择截脉断其势，或以磐石硬接。`;
+      audio.playClick();
+      this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
+      this.appendTrialLog(`第${event.round}回合`, event.text, 'intent');
+      return;
+    }
     if (event.kind === 'skill') {
       const skill = trialSkillById(payload.skillId) ?? TRIAL_SKILLS[0];
       this.trialSkillTriggers += 1;
@@ -2508,9 +2548,14 @@ export class Hud {
         this.flashTrialClass(targetSide, 'is-hit', 420);
         this.spawnTrialFloat(targetSide, `${event.crit ? '暴击 ' : ''}${skill.skillName} -${formatNumber(event.damage)}`, 'skill');
         audio.playTrialHit(event.crit, true);
-      } else {
+      } else if (event.heal > 0) {
         this.flashTrialClass(sourceSide, 'is-acting', 360);
         this.spawnTrialFloat(sourceSide, `${skill.skillName} +${formatNumber(event.heal)}`, 'heal');
+        audio.playTrialHit(false, true);
+      } else {
+        // 不带伤害也不带回血的战技：磐石凝出罡气、截脉截断意图。
+        this.flashTrialClass(sourceSide, 'is-acting', 360);
+        this.spawnTrialFloat(sourceSide, skill.skillName, 'skill');
         audio.playTrialHit(false, true);
       }
       this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
@@ -2535,6 +2580,7 @@ export class Hud {
       if (event.heal > 0) this.spawnTrialFloat(sourceSide, `+${formatNumber(event.heal)}`, 'heal');
       audio.playTrialHit(event.crit, event.kind !== 'attack');
     }
+    if (event.shield > 0) this.spawnTrialFloat(playerSide, `罡气 -${formatNumber(event.shield)}`, 'shield');
     this.applyTrialHp(event.hpPlayer, payload.result.playerMaxHp, event.hpEnemy, payload.result.enemyMaxHp);
     this.appendTrialLog(`第${event.round}回合`, event.text, event.kind);
   }

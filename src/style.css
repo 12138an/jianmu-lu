@@ -9391,6 +9391,28 @@ textarea:focus-visible,
   color: #ffd891;
 }
 
+.trial-float--intent {
+  top: 22%;
+  color: #ffb08a;
+  font-family: var(--font-display);
+  font-size: 21px;
+  letter-spacing: 1px;
+  text-shadow: 0 0 16px rgba(232, 112, 70, 0.72), 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+
+.trial-float--shield {
+  top: 40%;
+  color: #b9d8c8;
+  font-size: 17px;
+  letter-spacing: 0.5px;
+  text-shadow: 0 0 12px rgba(120, 190, 160, 0.55), 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.trial-log-line--intent {
+  color: #ffab86;
+}
+
+/* 战前择策仍盖在战斗卡上；五张卡需要两行，卡片在战前页打开时临时长高，暂退/入阵按钮始终同屏可见。 */
 .trial-prep-overlay {
   position: absolute;
   inset: 0;
@@ -9398,11 +9420,14 @@ textarea:focus-visible,
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 20px;
   background: rgba(3, 10, 8, 0.9);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   pointer-events: auto;
+}
+
+.trial-card:has(> .trial-prep-overlay:not([hidden])) {
+  min-height: 790px;
 }
 
 .trial-prep-overlay[hidden] {
@@ -9449,9 +9474,63 @@ textarea:focus-visible,
   line-height: 1.6;
 }
 
+.trial-prep-intent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 7px 11px;
+  border: 1px solid rgba(232, 132, 92, 0.42);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(72, 30, 22, 0.72), rgba(34, 16, 13, 0.78));
+  color: #f0c7a8;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.trial-prep-intent[hidden] {
+  display: none;
+}
+
+.trial-prep-intent-glyph {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(240, 160, 120, 0.6);
+  border-radius: 50%;
+  background: rgba(120, 44, 30, 0.6);
+  color: #ffd9c0;
+  font-family: var(--font-display);
+  font-size: 14px;
+}
+
+.trial-prep-intent-tag {
+  flex: 0 0 auto;
+  color: #e39a7c;
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
+.trial-prep-intent-name {
+  flex: 0 0 auto;
+  color: #ffd0ae;
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 1px;
+}
+
+.trial-prep-intent-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: #d9b49b;
+}
+
 .trial-prep-options {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 10px;
   margin-top: 17px;
 }
@@ -9642,16 +9721,42 @@ textarea:focus-visible,
     font-size: 9.5px;
   }
 
+  /* 五张战策卡在手机单列下比战斗卡高：战前页改为铺满视口，卡片区内部滚动、按钮吸底。 */
+  #ui .trial-card:has(> .trial-prep-overlay:not([hidden])) {
+    min-height: 0;
+  }
+
   #ui .trial-prep-overlay {
-    border-radius: 16px;
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    padding: 8px 6px;
+    border-radius: 0;
   }
 
   #ui .trial-prep-sheet {
+    display: flex;
+    flex-direction: column;
     width: 100%;
-    max-width: calc(100% - 12px);
-    max-height: calc(100% - 12px);
-    padding: 15px 12px 14px;
+    max-width: 100%;
+    max-height: 100%;
+    padding: 13px 11px 12px;
     border-radius: 14px;
+  }
+
+  #ui .trial-prep-options {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  #ui .trial-prep-foot {
+    position: sticky;
+    bottom: 0;
+    margin-top: 10px;
+    padding-top: 8px;
+    background: linear-gradient(180deg, rgba(18, 23, 17, 0), rgba(18, 23, 17, 0.96) 38%);
   }
 
   #ui .trial-prep-kicker {
@@ -9672,6 +9777,23 @@ textarea:focus-visible,
     line-height: 1.5;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
+  }
+
+  #ui .trial-prep-intent {
+    gap: 6px;
+    margin-top: 8px;
+    padding: 6px 8px;
+    font-size: 11px;
+  }
+
+  #ui .trial-prep-intent-glyph {
+    width: 20px;
+    height: 20px;
+    font-size: 12px;
+  }
+
+  #ui .trial-prep-intent-name {
+    font-size: 13px;
   }
 
   #ui .trial-prep-options {
@@ -9758,6 +9880,14 @@ textarea:focus-visible,
 
   #ui .trial-float--skill {
     font-size: 19px;
+  }
+
+  #ui .trial-float--intent {
+    font-size: 17px;
+  }
+
+  #ui .trial-float--shield {
+    font-size: 14px;
   }
 }
 

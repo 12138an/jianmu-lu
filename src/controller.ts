@@ -69,8 +69,9 @@ import {
   trialCultivationGain,
   totalCritChance,
   totalPower,
+  isTrialSkillId,
   trialBoonById,
-  trialSkillById,
+  trialTelegraphForFloor,
   type GameState,
   type Item,
   type EndlessAffixDef,
@@ -78,6 +79,7 @@ import {
   type RuneId,
   type TrialBoonId,
   type TrialFloorDef,
+  type TrialIntentDef,
   type TrialResult,
   type TrialSkillId,
   type TrialUnit,
@@ -224,6 +226,8 @@ export interface TrialStartedPayload {
   evolutionStage: number;
   /** 本场所择战策。 */
   skillId: TrialSkillId;
+  /** 本层敌人会亮出的意图（读招）；前四层为 null。 */
+  intent: TrialIntentDef | null;
   floor: TrialFloorDef;
   player: TrialUnit;
   enemy: TrialUnit;
@@ -251,6 +255,8 @@ export interface TrialPreparedPayload {
   evolutionPath: EvolutionPathId | null;
   evolutionStage: number;
   floor: TrialFloorDef;
+  /** 本层敌人会亮出的意图（读招）；前四层为 null。 */
+  intent: TrialIntentDef | null;
   skillId: TrialSkillId;
   state: GameState;
 }
@@ -1282,7 +1288,7 @@ export class GameController {
     const boons = [...this.trialBoons];
     const player = applyTrialBoons(evolvedPlayer, boons);
     const skillId = this.state.trialSkill;
-    const result = simulateTrial(player, floor.enemy, this.random, floor.boss, skillId);
+    const result = simulateTrial(player, floor.enemy, this.random, floor.boss, skillId, floor.intent);
     let reward = 0;
     let chopChargesGain = 0;
     let firstClear = false;
@@ -1312,6 +1318,7 @@ export class GameController {
       evolutionPath,
       evolutionStage,
       skillId,
+      intent: trialTelegraphForFloor(floor),
       floor,
       player,
       enemy: floor.enemy,
@@ -1340,7 +1347,7 @@ export class GameController {
     const boons = [...this.trialBoons];
     const player = applyTrialBoons(evolvedPlayer, boons);
     const skillId = this.state.trialSkill;
-    const result = simulateTrial(player, floor.enemy, this.random, undefined, skillId);
+    const result = simulateTrial(player, floor.enemy, this.random, undefined, skillId, floor.intent);
     let reward = 0;
     let firstClear = false;
     if (result.victory) {
@@ -1369,6 +1376,7 @@ export class GameController {
       evolutionPath,
       evolutionStage,
       skillId,
+      intent: trialTelegraphForFloor(floor),
       floor,
       player,
       enemy: floor.enemy,
@@ -1419,6 +1427,7 @@ export class GameController {
         evolutionPath,
         evolutionStage,
         floor,
+        intent: trialTelegraphForFloor(floor),
         skillId: this.state.trialSkill,
         state: this.state,
       };
@@ -1439,6 +1448,7 @@ export class GameController {
       evolutionPath,
       evolutionStage,
       floor,
+      intent: trialTelegraphForFloor(floor),
       skillId: this.state.trialSkill,
       state: this.state,
     };
@@ -1448,9 +1458,9 @@ export class GameController {
   /** 战前择策完成：只接受三策之一的合法 id，记到存档后按原流程模拟整场战斗。 */
   private onBeginTrial = (skillId: unknown): void => {
     if (!this.trialPrepReady) return;
-    if (typeof skillId !== 'string' || !trialSkillById(skillId)) return;
+    if (!isTrialSkillId(skillId)) return;
     this.trialPrepReady = false;
-    this.state.trialSkill = skillId as TrialSkillId;
+    this.state.trialSkill = skillId;
     this.trialActive = true;
     this.startTrialNow();
   };

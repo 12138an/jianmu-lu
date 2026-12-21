@@ -598,9 +598,15 @@ export function totalCritChance(
 
 export const TRIAL_CRIT_MULTIPLIER = 1.6;
 export const TRIAL_MAX_TURNS = 60;
+/** 磐石·不动罡：入阵时凝出的罡气占最大气血的比例。 */
+export const TRIAL_BULWARK_SHIELD_RATIO = 0.3;
+/** 截脉·断势诀：每场可打断敌方意图的次数。 */
+export const TRIAL_INTERRUPT_CHARGES = 2;
+/** 截脉·断势诀：截断意图后反震一击的伤害倍率（无视闪避，不触发连击与反击）。 */
+export const TRIAL_INTERRUPT_COUNTER_RATIO = 1.2;
 
 export type TrialActor = 'player' | 'enemy';
-export type TrialEventKind = 'attack' | 'combo' | 'counter' | 'dodge' | 'stunned' | 'phase' | 'skill';
+export type TrialEventKind = 'attack' | 'combo' | 'counter' | 'dodge' | 'stunned' | 'phase' | 'skill' | 'intent';
 
 export interface TrialUnit {
   name: string;
@@ -622,6 +628,8 @@ export interface TrialEvent {
   targetStunned: boolean;
   hpPlayer: number;
   hpEnemy: number;
+  /** 本次伤害里被「罡气」护盾抵消的部分；没有护盾时为 0。 */
+  shield: number;
 }
 
 export interface TrialResult {
@@ -633,6 +641,79 @@ export interface TrialResult {
   enemyHp: number;
   playerMaxHp: number;
   enemyMaxHp: number;
+  /** 战斗结束时玩家剩余的罡气护盾；没有护盾时为 0。 */
+  playerShield: number;
+}
+
+/**
+ * 敌方意图（读招）：敌人每第 `every` 次出手前会先亮出预告，预告后的那次出手按意图结算。
+ * charge 蓄势 = 那一击伤害 ×power；guard 守势 = 直到它再次出手前受到的伤害 -power；
+ * pierce 破甲 = 那一击无视玩家 power 比例的防御。
+ */
+export type TrialIntentId = 'charge' | 'guard' | 'pierce';
+export interface TrialIntentDef {
+  id: TrialIntentId;
+  glyph: string;
+  name: string;
+  /** 战前情报里给玩家看的一句话。 */
+  desc: string;
+  /** 每第 N 次出手前亮出预告，预告落在第 N 次出手上。 */
+  every: number;
+  /** charge：伤害倍率；guard：减伤比例；pierce：无视防御比例。 */
+  power: number;
+  /** 战中预告的战报文本（不含敌人名）。 */
+  announce: string;
+  /** 生效那一击的战报前缀。 */
+  heavyLabel: string;
+}
+
+function makeTrialIntent(id: TrialIntentId, power: number, every = 3): TrialIntentDef {
+  if (id === 'charge') {
+    return {
+      id, glyph: '蓄', name: '蓄势', every, power,
+      desc: `每第 ${every} 击前亮出「蓄势」，那一击伤害 ×${power}`,
+      announce: '亮出「蓄势」——下一击将重击',
+      heavyLabel: '蓄势',
+    };
+  }
+  if (id === 'guard') {
+    return {
+      id, glyph: '守', name: '守势', every, power,
+      desc: `每第 ${every} 击前亮出「守势」，直到它再次出手前受到的伤害 -${Math.round(power * 100)}%`,
+      announce: '亮出「守势」——下一次出手前刀枪难入',
+      heavyLabel: '守势',
+    };
+  }
+  return {
+    id, glyph: '破', name: '破甲', every, power,
+    desc: `每第 ${every} 击前亮出「破甲」，那一击无视你 ${Math.round(power * 100)}% 防御`,
+    announce: '亮出「破甲」——下一击将穿透护体',
+    heavyLabel: '破甲',
+  };
+}
+
+export const TRIAL_INTENTS: readonly TrialIntentDef[] = [
+  makeTrialIntent('charge', 1.5),
+  makeTrialIntent('guard', 0.5),
+  makeTrialIntent('pierce', 0.5),
+];
+
+export function trialIntentById(id: string): TrialIntentDef | undefined {
+  return TRIAL_INTENTS.find((intent) => intent.id === id);
+}
+
+/** 终章 Boss 的祟爆重击也是一次可读、可打断的意图。 */
+export function bossIntentDef(boss: TrialBossDef): TrialIntentDef {
+  return {
+    id: 'charge',
+    glyph: '爆',
+    name: '祟爆',
+    every: boss.heavyEvery,
+    power: boss.heavyMultiplier,
+    desc: `每第 ${boss.heavyEvery} 击前亮出「祟爆」，那一击伤害 ×${boss.heavyMultiplier}`,
+    announce: '蓄起「祟爆」——下一击将重击',
+    heavyLabel: '祟爆',
+  };
 }
 
 export interface TrialFloorDef {
@@ -641,6 +722,15 @@ export interface TrialFloorDef {
   hint: string;
   /** 终局 Boss 的两阶段机制；普通楼层没有。 */
   boss?: TrialBossDef;
+  /** 本层敌人的意图（读招）；前四层与终章 Boss 没有额外意图（终章读 Boss 的祟爆）。 */
+  intent?: TrialIntentDef;
+}
+
+/** 战前情报用：本层实际会亮出的意图（含终章 Boss 的祟爆）。 */
+export function trialTelegraphForFloor(floor: TrialFloorDef): TrialIntentDef | null {
+  if (floor.intent) return floor.intent;
+  if (floor.boss) return bossIntentDef(floor.boss);
+  return null;
 }
 
 export interface TrialBossDef {
@@ -700,6 +790,7 @@ export const TRIAL_FLOORS: readonly TrialFloorDef[] = [
   {
     reward: 360,
     hint: '旧炉灰里爬出来的重祟，连步子都带着火星。',
+    intent: TRIAL_INTENTS[0],
     enemy: {
       name: '铜炉祟', title: '从旧炉灰里爬出的重祟', glyph: '炉', color: '#C28B57',
       stats: trialStats({ hp: 3900, attack: 250, defense: 190, agility: 40, counter: 0.25, stun: 0.15 }),
@@ -708,6 +799,7 @@ export const TRIAL_FLOORS: readonly TrialFloorDef[] = [
   {
     reward: 600,
     hint: '它没有脸，却总能认出你的步法。',
+    intent: TRIAL_INTENTS[1],
     enemy: {
       name: '无面客', title: '借披风走动的无面客', glyph: '客', color: '#B7A38A',
       stats: trialStats({ hp: 7600, attack: 440, defense: 320, agility: 170, combo: 0.3, crit: 0.15 }),
@@ -716,6 +808,7 @@ export const TRIAL_FLOORS: readonly TrialFloorDef[] = [
   {
     reward: 1000,
     hint: '翅膀掠过时，只留下比夜更快的风声。',
+    intent: TRIAL_INTENTS[2],
     enemy: {
       name: '夜行枭', title: '夜色里只剩翅声的枭', glyph: '枭', color: '#8C9BC4',
       stats: trialStats({ hp: 13500, attack: 760, defense: 560, agility: 420, dodge: 0.25, combo: 0.25 }),
@@ -724,6 +817,7 @@ export const TRIAL_FLOORS: readonly TrialFloorDef[] = [
   {
     reward: 1600,
     hint: '它蹲在塔影里，吞掉了半轮月亮。',
+    intent: TRIAL_INTENTS[0],
     enemy: {
       name: '蚀月蟾', title: '吞月光的老蟾', glyph: '蟾', color: '#7EAA9B',
       stats: trialStats({ hp: 23000, attack: 1280, defense: 920, agility: 230, lifesteal: 0.2, counter: 0.25, stun: 0.2 }),
@@ -732,6 +826,7 @@ export const TRIAL_FLOORS: readonly TrialFloorDef[] = [
   {
     reward: 2600,
     hint: '镇祟塔顶，一团没有面目的旧影，等着看谁来写它的名字。',
+    intent: TRIAL_INTENTS[2],
     enemy: {
       name: '无相主', title: '塔顶没有面目的旧影', glyph: '相', color: '#D2A34C',
       stats: trialStats({
@@ -770,12 +865,14 @@ export interface EndlessAffixDef {
   glyph: string;
   name: string;
   desc: string;
+  /** 该词缀下敌人会亮出的意图（读招）。 */
+  intent: TrialIntentDef;
 }
 export const ENDLESS_AFFIXES: readonly EndlessAffixDef[] = [
-  { id: 'frenzy', glyph: '狂', name: '狂祟', desc: '敌方攻击 +15%' },
-  { id: 'bulwark', glyph: '壁', name: '坚壁', desc: '敌方生命 +25% · 防御 +15%' },
-  { id: 'gale', glyph: '疾', name: '疾风', desc: '敌方敏捷 +25% · 暴击 +5% · 闪避 +5%' },
-  { id: 'leech', glyph: '蚀', name: '蚀血', desc: '敌方吸血 +8% · 反击 +6%' },
+  { id: 'frenzy', glyph: '狂', name: '狂祟', desc: '敌方攻击 +15%', intent: makeTrialIntent('charge', 1.5) },
+  { id: 'bulwark', glyph: '壁', name: '坚壁', desc: '敌方生命 +25% · 防御 +15%', intent: makeTrialIntent('guard', 0.5) },
+  { id: 'gale', glyph: '疾', name: '疾风', desc: '敌方敏捷 +25% · 暴击 +5% · 闪避 +5%', intent: makeTrialIntent('pierce', 0.5) },
+  { id: 'leech', glyph: '蚀', name: '蚀血', desc: '敌方吸血 +8% · 反击 +6%', intent: makeTrialIntent('charge', 1.35) },
 ];
 /** 每 5 层换一个词缀：11–15 狂祟、16–20 坚壁、21–25 疾风、26–30 蚀血，然后循环。 */
 export function endlessAffixForFloor(floorNumber: number): EndlessAffixDef {
@@ -834,6 +931,7 @@ export function endlessFloorDef(floorNumber: number): TrialFloorDef {
   return {
     reward: endlessFloorReward(floor),
     hint: `无尽祟途 · 第 ${floor} 层 · 祟厄「${affix.name}」：${affix.desc}`,
+    intent: affix.intent,
     enemy: {
       name: `无尽·${template.enemy.name}`,
       title: `祟途旧影 · 第 ${floor} 层`,
@@ -845,7 +943,7 @@ export function endlessFloorDef(floorNumber: number): TrialFloorDef {
 }
 
 /** 祟试层间三选一：只在本次祟途临时生效的小祝福，关闭/重开祟试或重试即清空。 */
-export type TrialSkillId = 'sunder' | 'renewal' | 'aegis';
+export type TrialSkillId = 'sunder' | 'renewal' | 'aegis' | 'bulwark' | 'interrupt';
 export interface TrialSkillDef {
   id: TrialSkillId;
   glyph: string;
@@ -856,7 +954,7 @@ export interface TrialSkillDef {
   desc: string;
   trigger: string;
 }
-/** 战前择一战策；三策一攻、一生、一守，效果每场战斗独立触发。 */
+/** 战前择一战策；攻、生、守、盾、断五策，效果每场战斗独立触发。 */
 export const TRIAL_SKILLS: readonly TrialSkillDef[] = [
   {
     id: 'sunder', glyph: '裂', name: '破军', skillName: '裂空斩', title: '破军 · 裂空斩', tagline: '以攻代守',
@@ -870,9 +968,20 @@ export const TRIAL_SKILLS: readonly TrialSkillDef[] = [
     id: 'aegis', glyph: '镇', name: '镇岳', skillName: '镇岳印', title: '镇岳 · 镇岳印', tagline: '向死而生',
     desc: '首次受到致命伤害时，镇岳印护体：保留生机并回复 18% 最大气血（每场一次）。', trigger: '首次致命伤时',
   },
+  {
+    id: 'bulwark', glyph: '罡', name: '磐石', skillName: '不动罡', title: '磐石 · 不动罡', tagline: '先立于不败',
+    desc: `入阵即凝出相当于 ${Math.round(TRIAL_BULWARK_SHIELD_RATIO * 100)}% 最大气血的罡气，优先抵消伤害，耗尽为止。`, trigger: '入阵时',
+  },
+  {
+    id: 'interrupt', glyph: '断', name: '截脉', skillName: '断势诀', title: '截脉 · 断势诀', tagline: '后发制人',
+    desc: `敌方每次亮出意图（蓄势 / 守势 / 破甲 / 祟爆）时将其截断，那一击不再生效，并反震 ${Math.round(TRIAL_INTERRUPT_COUNTER_RATIO * 100)}% 攻击伤害（每场最多 ${TRIAL_INTERRUPT_CHARGES} 次）。`, trigger: '敌方亮出意图时',
+  },
 ];
 export function trialSkillById(id: string): TrialSkillDef | undefined {
   return TRIAL_SKILLS.find((skill) => skill.id === id);
+}
+export function isTrialSkillId(value: unknown): value is TrialSkillId {
+  return typeof value === 'string' && TRIAL_SKILLS.some((skill) => skill.id === value);
 }
 
 export type TrialBoonId = 'edge' | 'guard' | 'wind';
@@ -1267,6 +1376,8 @@ export function playerTrialUnit(
  * 纯函数自动战斗。面板与存档都不在这里改。
  * 敏捷高者先手；攻击→（命中后）反击/连击（各最多一次）；防御按 1000/(1000+防御) 减伤；
  * 暴击 ×1.6；吸血按实际造成伤害回复；击晕使目标下一回合停手；闪避整次攻击无效。
+ * 第 6 参 intent 是敌方意图（读招）：每第 N 击前亮出预告，预告落在第 N 击上；
+ * 不传时若该层有 Boss，则读 Boss 的祟爆重击（与旧版每 heavyEvery 击重击完全同一时序）。
  */
 export function simulateTrial(
   player: TrialUnit,
@@ -1274,6 +1385,7 @@ export function simulateTrial(
   rand: () => number = Math.random,
   boss?: TrialBossDef,
   skillId: TrialSkillId = 'sunder',
+  intent?: TrialIntentDef,
 ): TrialResult {
   const p: ItemStats = { ...player.stats };
   const e: ItemStats = { ...enemy.stats };
@@ -1289,6 +1401,17 @@ export function simulateTrial(
   let playerActions = 0;
   let renewalUsed = false;
   let aegisUsed = false;
+  /** 敌方意图：已亮出预告、等待下一次出手结算的那一个。 */
+  const telegraph = intent ?? (boss ? bossIntentDef(boss) : undefined);
+  let intentPending: TrialIntentDef | null = null;
+  /** 守势：敌方下一次出手前受到的伤害按此比例减免。 */
+  let enemyGuardPower = 0;
+  /** 破甲：本次敌方出手无视的玩家防御比例。 */
+  let enemyPierce = 0;
+  /** 磐石·不动罡：优先抵消伤害的罡气。 */
+  let playerShield = skillId === 'bulwark' ? Math.max(1, Math.round(playerMaxHp * TRIAL_BULWARK_SHIELD_RATIO)) : 0;
+  /** 截脉·断势诀：本场剩余可打断次数。 */
+  let interruptCharges = skillId === 'interrupt' ? TRIAL_INTERRUPT_CHARGES : 0;
 
   const other = (who: TrialActor): TrialActor => (who === 'player' ? 'enemy' : 'player');
   const statOf = (who: TrialActor): ItemStats => (who === 'player' ? p : e);
@@ -1303,6 +1426,7 @@ export function simulateTrial(
     heal: number,
     targetStunned: boolean,
     text: string,
+    shield = 0,
   ): void => {
     events.push({
       round: currentRound(),
@@ -1316,14 +1440,27 @@ export function simulateTrial(
       targetStunned,
       hpPlayer: playerHp,
       hpEnemy: enemyHp,
+      shield,
     });
   };
+
+  if (playerShield > 0) {
+    push('player', 'player', 'skill', 0, false, 0, false, `战技·不动罡！${player.name}凝出 ${playerShield} 点罡气`);
+  }
 
   const rawDamage = (attack: number, defense: number): number =>
     Math.max(1, Math.round((Math.max(0, attack) * 1000) / (1000 + Math.max(0, defense))));
 
   /** 返回是否命中（闪避时 false）。 */
-  const dealHit = (source: TrialActor, kind: 'attack' | 'combo' | 'counter' | 'skill', heavy = false, powerMultiplier = 1, ignoreDodge = false): boolean => {
+  const dealHit = (
+    source: TrialActor,
+    kind: 'attack' | 'combo' | 'counter' | 'skill',
+    heavy = false,
+    powerMultiplier = 1,
+    ignoreDodge = false,
+    heavyLabel = '祟爆',
+    skillName = '裂空斩',
+  ): boolean => {
     const target = other(source);
     const attacker = statOf(source);
     const defender = statOf(target);
@@ -1332,12 +1469,19 @@ export function simulateTrial(
       push(source, target, 'dodge', 0, false, 0, false, `${nameOf(source)}出手，${nameOf(target)}闪开了`);
       return false;
     }
-    let damage = rawDamage(attacker.attack, defender.defense);
+    const pierce = source === 'enemy' ? enemyPierce : 0;
+    const effectiveDefense = pierce > 0 ? defender.defense * (1 - pierce) : defender.defense;
+    let damage = rawDamage(attacker.attack, effectiveDefense);
     if (powerMultiplier !== 1) damage = Math.round(damage * powerMultiplier);
     const crit = kind !== 'counter' && attacker.crit > 0 && rand() < Math.min(1, attacker.crit);
     if (crit) damage = Math.round(damage * TRIAL_CRIT_MULTIPLIER);
+    const guarded = target === 'enemy' && enemyGuardPower > 0;
+    if (guarded) damage = Math.max(1, Math.round(damage * (1 - enemyGuardPower)));
+    /** 罡气先于气血抵消伤害。 */
+    const shieldAbsorbed = target === 'player' && playerShield > 0 ? Math.min(playerShield, damage) : 0;
+    if (shieldAbsorbed > 0) playerShield -= shieldAbsorbed;
     const targetBefore = target === 'player' ? playerHp : enemyHp;
-    const actualDamage = Math.min(targetBefore, damage);
+    const actualDamage = Math.min(targetBefore, Math.max(0, damage - shieldAbsorbed));
     if (target === 'player') playerHp = Math.max(0, playerHp - actualDamage);
     else enemyHp = Math.max(0, enemyHp - actualDamage);
 
@@ -1364,14 +1508,17 @@ export function simulateTrial(
     let text: string;
     if (kind === 'combo') text = `连击！${nameOf(source)}再击，${nameOf(target)}受到 ${damage} 点伤害`;
     else if (kind === 'counter') text = `${nameOf(source)}反击，${nameOf(target)}受到 ${damage} 点伤害`;
-    else if (kind === 'skill') text = `战技·裂空斩！${nameOf(source)}破空一击，${nameOf(target)}受到 ${damage} 点伤害${crit ? '（暴击）' : ''}`;
+    else if (kind === 'skill') text = `战技·${skillName}！${nameOf(source)}破空一击，${nameOf(target)}受到 ${damage} 点伤害${crit ? '（暴击）' : ''}`;
     else text = crit
       ? `${nameOf(source)}暴击！${nameOf(target)}受到 ${damage} 点伤害`
       : `${nameOf(source)}出手，${nameOf(target)}受到 ${damage} 点伤害`;
-    if (heavy) text = `祟爆！${nameOf(source)}蓄力重击，${nameOf(target)}受到 ${damage} 点伤害${crit ? '（暴击）' : ''}`;
+    if (heavy) text = `${heavyLabel}！${nameOf(source)}蓄力重击，${nameOf(target)}受到 ${damage} 点伤害${crit ? '（暴击）' : ''}`;
+    if (pierce > 0) text += '（破甲）';
+    if (guarded) text += '（守势减伤）';
+    if (shieldAbsorbed > 0) text += `（罡气抵消 ${shieldAbsorbed}）`;
     if (targetStunned) text += '，击晕！';
     if (heal > 0) text += `，吸血 +${heal}`;
-    push(source, target, kind, damage, crit, heal, targetStunned, text);
+    push(source, target, kind, damage, crit, heal, targetStunned, text, shieldAbsorbed);
     // 战策·回春/镇岳在承伤后立即响应（每场一次）；裂空斩在 takeTurn 中按出手次数追加。
     if (target === 'player' && skillId === 'aegis' && !aegisUsed && playerHp <= 0) {
       aegisUsed = true;
@@ -1391,10 +1538,29 @@ export function simulateTrial(
     const target = other(who);
     const attacker = statOf(who);
     const defender = statOf(target);
-    if (who === 'enemy') enemyTurns += 1;
-    if (who === 'player') playerActions += 1;
-    const heavy = who === 'enemy' && Boolean(boss) && enemyTurns % (boss?.heavyEvery ?? 3) === 0;
-    const mainLanded = dealHit(who, 'attack', heavy, heavy ? (boss?.heavyMultiplier ?? 1) : 1);
+    let heavy = false;
+    let heavyLabel = '祟爆';
+    let powerMultiplier = 1;
+    if (who === 'enemy') {
+      enemyTurns += 1;
+      // 守势在自身再次出手时结束；上一轮亮出的意图在本次出手结算。
+      enemyGuardPower = 0;
+      const pending = intentPending;
+      intentPending = null;
+      if (pending) {
+        if (pending.id === 'charge') {
+          heavy = true;
+          heavyLabel = pending.heavyLabel;
+          powerMultiplier = pending.power;
+        } else if (pending.id === 'pierce') {
+          enemyPierce = pending.power;
+        }
+      }
+    } else {
+      playerActions += 1;
+    }
+    const mainLanded = dealHit(who, 'attack', heavy, powerMultiplier, false, heavyLabel);
+    enemyPierce = 0;
     const targetAliveAfterMain = (target === 'player' ? playerHp : enemyHp) > 0;
 
     if (mainLanded && targetAliveAfterMain) {
@@ -1412,6 +1578,20 @@ export function simulateTrial(
       dealHit('player', 'skill', false, 0.85, true);
     }
 
+    // 读招：敌方下一次出手会落在第 N 击时，先亮出意图预告；截脉可当场截断。
+    if (who === 'enemy' && telegraph && playerHp > 0 && enemyHp > 0 && enemyTurns % telegraph.every === telegraph.every - 1) {
+      intentPending = telegraph;
+      if (telegraph.id === 'guard') enemyGuardPower = telegraph.power;
+      push('enemy', 'enemy', 'intent', 0, false, 0, false, `${enemy.name}${telegraph.announce}`);
+      if (skillId === 'interrupt' && interruptCharges > 0) {
+        interruptCharges -= 1;
+        intentPending = null;
+        enemyGuardPower = 0;
+        push('player', 'enemy', 'skill', 0, false, 0, false, `战技·断势诀！${player.name}截断了「${telegraph.name}」`);
+        // 截断后反震一击：无视闪避，不触发连击与反击。
+        dealHit('player', 'skill', false, TRIAL_INTERRUPT_COUNTER_RATIO, true, '祟爆', '断势诀');
+      }
+    }
   };
 
   const checkBossEnrage = (): void => {
@@ -1448,6 +1628,7 @@ export function simulateTrial(
     enemyHp,
     playerMaxHp,
     enemyMaxHp,
+    playerShield,
   };
 }
 
@@ -2100,7 +2281,7 @@ function parseSave(raw: unknown): GameState | null {
     evolutionSeenMask: clampInt(raw.evolutionSeenMask, 0, EVOLUTION_SEEN_MASK_MAX, 0),
     relicCodex,
     codexClaimedMask: clampInt(raw.codexClaimedMask, 0, (1 << CODEX_SECTIONS.length) - 1, 0),
-    trialSkill: raw.trialSkill === 'renewal' || raw.trialSkill === 'aegis' || raw.trialSkill === 'sunder' ? raw.trialSkill : 'sunder',
+    trialSkill: isTrialSkillId(raw.trialSkill) ? raw.trialSkill : 'sunder',
     cultivation,
     // 旧存档没有桃露字段：第一次升级到本版时补满 30 次；已领晨露日期默认未领。
     chopCharges: typeof raw.chopCharges === 'number'
