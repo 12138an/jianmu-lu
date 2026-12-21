@@ -273,6 +273,9 @@ pnpm-workspace.yaml  pnpm 11 设置：hoisted linker、允许 esbuild 构建脚�
 5. **美术统一**：所有新 UI 图标、角色动作、敌人、特效保持深青墨林 + 手绘国风动漫风格；不得引入违和 AI 素材或原版素材；永久规则 **所有美术素材生成不得使用赛璐璐式风格**。灵兽/灵宠/灵契按用户要求暂停。
 6. 仍不做完整章节推关/白泽图、抽卡、付费、广告或社交。
 
+- **应用内自动检查更新（2026-12-21，App 优先、不重打 APK）**：`src/update.ts` 重写——清单请求带 `?t=` 时间戳 + `no-store`；自动检查挂 `visibilitychange` / `pageshow` / `focus` / `resume` + 5 分钟轮询（30 秒节流，失败 45 秒后最多重试 3 次）；`shellVersion()` / `isAppShell()` 识别 `JianmuLuApp/<版本>` UA 或 `window.JianmuApp`；手机或 App 内用 `#update-dialog` 底部提示层（`index.html` 新增，`style.css` 新增 `.update-dialog*`），桌面仍用 `#update-pill`；`MODAL_IDS` 导出并被 `main.ts` 的空格守卫复用，面板打开时推迟弹层（每 4 秒重试、最多 12 次）；「稍后」把 build 记进 `localStorage['jianmu-update-dismissed-build']`；带 `?v=` 重载且等于当前构建时用 `history.replaceState` 清掉参数。`currentUpdateInfo()` 增加 `shell` / `appShell`。`android/` 未改动。
+- **手机端可读性与点击区下限（2026-12-21，mobile-first）**：`src/style.css` 末尾新增三段 `@media (max-width: 700px)` 规则——把 28 处小于 10.5px 的可见文本抬到 11px；`.journey-claim` / `.preset-action` / `.detail-lock-btn` 加高到 30–34px；`.res-pill--charges` / `.breakthrough-btn` / `.stash-open-btn` / `.guide-link` 用 `::after` 不可见热区外扩 4–6px（已量过与相邻控件间距）；`.equip-head` 24→28px、`.equip-layout` 同步 `calc(100% - 31px)`、`.bottom-meta` 24→28px。只动样式，不动任何玩法与爬塔逻辑。smoke 新增「手机主界面不应有小于 10.5px 的可见文本」断言（`mobileTest.tinyText`）。
+
 阶段完成时再更新本文件与 README 的“当前实现”。
 
 ---

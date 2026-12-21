@@ -662,6 +662,17 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 - 基础版打磨验收：`waitForGame` 在首次全新页面确认 `#guide-panel` 可见并点击 `#guide-cta`，返回 `guideAutoOpened=true`；主测试开头断言 `#coach-tip` 含「点大斧砍树」，点 `#guide-btn` → 手札可见 / 4 个 `.guide-step` / `#guide-advice` 含「先点中间的大斧砍树」→ 截图 `m0-19-guide.png`；手札打开按 Space 不增 chops；点「开始修行」关闭，`localStorage["jianmu-guide-seen-v1"]==="1"`。后续日课测试在 4/4 未领时断言 `#coach-tip` 含「今日日课有奖可领」；境界测试修为满时断言含「修为已满」；藏器测试 stash=1 时断言含「藏器匣有 1 件旧器」。summary `guideTest {autoOpened:true,steps:4,coachTip:…}`，screenshots 新增 `m0-19-guide.png`。
 - 存档迁移：分别注入 v2、v3、v4、v5 旧档并加载，均迁移为 v6；v5 保留已有属性/器阶/器纹/道行/属性/祟试层数，旧遗物补 `locked: false`；v4 另补 `towerCleared: 0`；v3/v2 按规则补齐缺失字段。另注入一份带 `companionLevel:3` 的 v7 与一份更旧的 v6，确认以 v7 的最新进度迁回 v6、删除 v7 键、状态和写出存档都不含 `companionLevel`；`essence` 由 6,789 退回 340 变为 7,129。
 
+## 应用内更新与手机端优先适配
+
+- **应用内自动检查更新（不重打 APK）**：`src/update.ts` 从 `version.json?t=<时间戳>` 读取最新构建指纹（带时间戳 + `no-store`，击穿 WebView / CDN 缓存）。检查时机：启动 1.8 秒、回到前台（`visibilitychange` / `pageshow` / `focus` / `resume`）、每 5 分钟，30 秒内不重复；失败静默并 45 秒后最多重试 3 次。
+  - **手机 / Android 壳内**：发现新构建时弹出底部「发现新版本」提示层（新版本号、新构建号、更新说明、当前版本、「立即更新 / 稍后再说」，按钮 ≥44px）；点「稍后」会记住该构建，同一构建不再打扰，顶部金色胶囊仍可随时更新。
+  - **桌面**：保持原样，只显示顶部金色胶囊。
+  - **不打断**：战斗、换装、手札等任意面板打开时先不弹（每 4 秒重试，最多 12 次），关掉面板后再提示。
+  - **更新后清理**：带 `?v=<build>` 重载成功且该 build 就是当前构建时，用 `history.replaceState` 去掉 `v` 参数并提示「已更新到最新版本」，避免该地址被长期当成旧页面缓存。
+  - **App 壳识别**：UA 里的 `JianmuLuApp/<版本>` 或 `window.JianmuApp` 桥；`window.__JIANMU.update` 多了 `shell` / `appShell`。
+  - 壳本身没变，所以**线上更新后 App 内直接生效，不需要重打 APK**；只有原生壳改动才需要重新安装。
+- **手机端优先适配（≤700px）**：以真实 CSS 像素重排（不再整体缩小 900 设计稿）。本轮巡检（390×844 / 360×640 / 412×915 × 15 条流程）后统一了**字号下限 11px**（原先最小 8.5px）与**点击区**：行记领取 / 换装预设 / 护纹按钮加高到 30–34px，桃露胶囊、渡劫、藏器匣、法相/行记/手札用不可见热区向外扩 4–6px；更新提示层在手机上是底部弹层。全部只改 `src/style.css` 的手机端规则，桌面与玩法逻辑不变。
+
 ## 不包含
 
 完整战斗与推关（章节、Boss、多阶段）、名号 / 问名、灵兽/灵宠/灵契系统、白泽图、联网活动、离线挂机收益（桃露自然回气除外）、器纹词条组合、桌面打包（Electron/Tauri）。祟试是目前唯一的自动战斗最小闭环；数值仍以 `src/rules.ts` 为准，后续继续按文档推进。

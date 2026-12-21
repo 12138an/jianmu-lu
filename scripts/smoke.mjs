@@ -1563,6 +1563,88 @@ try {
   await page.waitForTimeout(300);
   check(await page.locator('#update-pill').isHidden(), '回到最新构建后更新胶囊应隐藏');
 
+  // —— 应用内自动更新（Android 壳 / 手机）：远端有新构建时弹出底部提示层；面板开着先不打扰；点「稍后」后同一构建不再弹 ——
+  let updateAppDialog = false;
+  let updateAppDismissed = false;
+  const updateAppContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 1,
+    isMobile: true,
+    hasTouch: true,
+  });
+  const updateAppPage = await updateAppContext.newPage();
+  const updateAppErrors = [];
+  updateAppPage.on('pageerror', (error) => updateAppErrors.push(`pageerror: ${error.message}`));
+  await updateAppPage.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', {
+      get: () => 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36 JianmuLuApp/0.3.0',
+      configurable: true,
+    });
+  });
+  await updateAppPage.route('**/version.json**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ version: '9.9.9', build: 'smoke-app-update-build', builtAt: '2026-12-22T00:00:00Z', notes: 'smoke app update' }),
+  }));
+  await updateAppPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  // 这里不能用 waitForGame：它会顺手收起「修行手札」，而本段要验证「面板开着时不打扰」。
+  await updateAppPage.waitForFunction(
+    () => {
+      const api = window.__JIANMU;
+      return Boolean(api && api.game && api.game.isBooted && api.game.scene.isActive('ChopScene'));
+    },
+    undefined,
+    { timeout: 15000 },
+  );
+  await updateAppPage.waitForSelector('#guide-panel:not([hidden])', { timeout: 4000 });
+  await updateAppPage.waitForTimeout(2600);
+  const updateDuringGuide = await updateAppPage.evaluate(() => ({
+    dialogHidden: document.getElementById('update-dialog').hidden,
+    pillHidden: document.getElementById('update-pill').hidden,
+  }));
+  check(updateDuringGuide.dialogHidden && !updateDuringGuide.pillHidden, '新手引导打开时不应弹更新提示层，只显示顶部胶囊');
+  await updateAppPage.locator('#guide-cta').click();
+  await updateAppPage.waitForSelector('#update-dialog:not([hidden])', { timeout: 8000 });
+  const updateAppInfo = await updateAppPage.evaluate(() => {
+    const card = document.querySelector('.update-dialog-card').getBoundingClientRect();
+    const go = document.getElementById('update-dialog-go').getBoundingClientRect();
+    const later = document.getElementById('update-dialog-later').getBoundingClientRect();
+    return {
+      shell: window.__JIANMU.update?.shell ?? null,
+      appShell: window.__JIANMU.update?.appShell === true,
+      version: document.getElementById('update-dialog-version').textContent ?? '',
+      notes: document.getElementById('update-dialog-notes').textContent ?? '',
+      hint: document.getElementById('update-dialog-hint').textContent ?? '',
+      cardInside: card.left >= 0 && card.right <= 390 && card.bottom <= 844,
+      goHeight: Math.round(go.height),
+      laterHeight: Math.round(later.height),
+      scrollWidth: document.documentElement.scrollWidth,
+    };
+  });
+  updateAppDialog = updateAppInfo.appShell && updateAppInfo.shell === '0.3.0'
+    && updateAppInfo.version.includes('9.9.9') && updateAppInfo.notes.includes('smoke app update')
+    && updateAppInfo.hint.includes('0.3.0')
+    && updateAppInfo.cardInside && updateAppInfo.goHeight >= 44 && updateAppInfo.laterHeight >= 44
+    && updateAppInfo.scrollWidth <= 390;
+  check(updateAppDialog, 'App 内发现新版本应弹出底部更新提示层：识别壳版本、显示新版本号与说明、按钮不小于 44px 且不横向溢出');
+  await updateAppPage.waitForTimeout(300); // 等淡入动画结束再截图，避免截到半透明的一帧
+  await updateAppPage.screenshot({ path: join(shots, 'm0-51-update-app-dialog.png') });
+  await updateAppPage.locator('#update-dialog-later').click();
+  await updateAppPage.waitForTimeout(200);
+  const updateAfterLater = await updateAppPage.evaluate(() => ({
+    dialogHidden: document.getElementById('update-dialog').hidden,
+    pillHidden: document.getElementById('update-pill').hidden,
+    dismissed: localStorage.getItem('jianmu-update-dismissed-build'),
+  }));
+  await updateAppPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await updateAppPage.waitForTimeout(400);
+  const updateRecheck = await updateAppPage.evaluate(() => document.getElementById('update-dialog').hidden);
+  updateAppDismissed = updateAfterLater.dialogHidden && !updateAfterLater.pillHidden
+    && updateAfterLater.dismissed === 'smoke-app-update-build' && updateRecheck;
+  check(updateAppDismissed, '点「稍后再说」后提示层应关闭、记住该构建，再次检查不再打扰，顶部胶囊仍可更新');
+  check(updateAppErrors.length === 0, `应用内更新流程不应有页面错误：${updateAppErrors.join(' | ')}`);
+  await updateAppContext.close();
+
   // —— 手机竖屏重排（390×844）：不再缩小 900 设计稿，顶部/底部和所有区块互不重叠 ——
   const mobileContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -1610,6 +1692,25 @@ try {
       mobileLayout.meta.bottom <= mobileLayout.nav.top + 0.5,
     '手机端顶部/根脉/境界/年轮/十二器/底部提示与导航区块应顺序排列且互不重叠',
   );
+  // 手机端可读性下限（mobile-first）：主界面任何可见文本都不得小于 10.5px。
+  const mobileTinyText = await mobilePage.evaluate(() => {
+    const visible = (el) => {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+      const box = el.getBoundingClientRect();
+      return box.width > 0 && box.height > 0;
+    };
+    const out = [];
+    for (const el of document.querySelectorAll('#ui *')) {
+      if (!visible(el) || el.children.length > 0) continue;
+      const text = (el.textContent ?? '').trim();
+      if (!text) continue;
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      if (size < 10.5) out.push({ cls: typeof el.className === 'string' ? el.className : '', size, text: text.slice(0, 8) });
+    }
+    return out;
+  });
+  check(mobileTinyText.length === 0, `手机主界面不应有小于 10.5px 的可见文本：${JSON.stringify(mobileTinyText.slice(0, 5))}`);
   await mobilePage.screenshot({ path: join(shots, 'm0-21-mobile.png') });
   const mobileBefore = await gameState(mobilePage);
   await mobilePage.locator('#chop-btn').tap();
@@ -3231,9 +3332,12 @@ try {
           latestToast: true,
           remoteManifestVersion: '9.9.9',
           reloadedToLatest: true,
+          appShellDialog: updateAppDialog,
+          appShellDismissed: updateAppDismissed,
         },
         mobileTest: {
           viewport: '390x844',
+          tinyText: mobileTinyText.length,
           uiTransform: mobileLayout.uiTransform,
           shell: mobileLayout.inner,
           scrollWidth: mobileLayout.scrollWidth,
@@ -3348,6 +3452,7 @@ try {
           'm0-48-trial-intent-prep.png',
           'm0-49-trial-interrupt.png',
           'm0-50-trial-bulwark.png',
+          'm0-51-update-app-dialog.png',
         ],
       },
       null,

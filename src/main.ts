@@ -5,7 +5,7 @@ import { bus, EVENTS } from './bus';
 import { GameController } from './controller';
 import { ChopScene } from './game/ChopScene';
 import { Hud } from './ui/Hud';
-import { currentUpdateInfo, initUpdateChecker } from './update';
+import { MODAL_IDS, currentUpdateInfo, initUpdateChecker } from './update';
 
 const DESIGN_WIDTH = 900;
 const DESIGN_HEIGHT = 1600;
@@ -37,11 +37,7 @@ window.addEventListener(
   (event: KeyboardEvent) => {
     if (event.code !== 'Space') return;
     // 任何打开的面板 / 演出层都先吃住键盘，避免空格在面板后面误扣桃露。
-    const modalIds = [
-      'drop-choice', 'reveal', 'trial-panel', 'character-panel', 'gear-detail',
-      'charge-panel', 'daily-panel', 'stash-panel', 'guide-panel', 'journey-panel', 'codex-lightbox', 'evolution-panel', 'breakthrough-overlay', 'debug-panel',
-    ];
-    if (modalIds.some((id) => {
+    if (MODAL_IDS.some((id) => {
       const element = document.getElementById(id);
       return Boolean(element && !element.hidden);
     })) return;

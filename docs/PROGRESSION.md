@@ -543,6 +543,12 @@
 - 验收：新增独立 bootContext（延迟主脚本1.2s）截图 m0-47-boot-splash.png；游戏就绪后 splash hidden、inkHero、模型key inkHero、evo纹理0/请求0/char_hero资源请求0；设 verdant realm2 debugSetCultivation→只加载 evo-verdant-1、仅1次 evolution 请求、1个法相纹理；无 pageerror。旧全量 smoke 全通过。summary loadTest。构建产物：HTML≈44KB raw/11KB gzip、CSS≈153KB/29KB、JS≈1.507MB/465KB，12张 WebP 留在 assets 供懒加载；dist 不含 char_hero 独立文件；无 image preload。
 - 结果：初始传输从约2.23MB/17资源降到约1.6–1.7MB/4资源（含版本与 favicon；浏览器gzip后主脚本约465KB），首屏只依赖 HTML/CSS/JS 三类请求。上线后同环境390×844冷缓存实测：DOM≈2.64s，ChopScene首次可操作≈4.55s（优化前≈37.1s，约8.1×），4资源transfer≈0.50MB，0法相纹理/0 evolution请求/0 char_hero独立请求；同context热刷新DOM≈0.43s、场景可用≈0.85s、transfer0。后续可选优化：service worker / 长缓存（当前依赖浏览器HTTP缓存与hash文件名）。
 
+### 4.27 应用内自动更新与手机端优先适配（2026-12-21）
+
+- 应用内更新：清单带时间戳防缓存；启动 / 回到前台 / 每 5 分钟自动检查；手机与 Android 壳内弹底部「发现新版本」提示层（可稍后、同一构建只提醒一次、面板打开时不打扰），桌面仍是顶部胶囊；更新成功后清掉 `?v=` 参数。全部在网页层，壳不变，**线上更新后 App 内直接生效，不需要重打 APK**。
+- 手机端优先：390×844 / 360×640 / 412×915 × 15 条流程巡检后，把 28 处小于 10.5px 的可见文本统一抬到 11px，并放大 6 类点击区（行记领取、换装预设、护纹直接加高；桃露胶囊、渡劫、藏器匣、法相/行记/手札用不可见热区外扩）。复测：无横向溢出、无页面错误、无小于 10.5px 的文本。
+- 爬塔（祟试）玩法、敌人数值、奖励与存档结构本轮完全未动。
+
 ---
 
 ## 5. 中后期系统设计

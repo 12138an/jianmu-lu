@@ -2787,6 +2787,103 @@ kbd {
   }
 }
 
+/* 应用内更新提示层：手机 / Android 壳发现新版本时弹出；桌面仍以顶部金色胶囊为主。 */
+.update-dialog {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 45%, rgba(28, 43, 30, 0.55), rgba(2, 10, 8, 0.86));
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  pointer-events: auto;
+  animation: detailFadeIn 0.18s ease-out;
+}
+
+.update-dialog[hidden] {
+  display: none;
+}
+
+.update-dialog-card {
+  width: 520px;
+  max-width: 100%;
+  padding: 22px 24px 18px;
+  border: 1px solid rgba(230, 186, 98, 0.62);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(16, 34, 27, 0.97), rgba(8, 20, 16, 0.98));
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55), 0 0 34px rgba(226, 178, 91, 0.14);
+  color: #e8d5b2;
+}
+
+.update-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.update-dialog-seal {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgba(255, 224, 160, 0.75);
+  border-radius: 50%;
+  background: linear-gradient(180deg, #f0cf8d, #c8984d);
+  color: #2b1a0a;
+  font-family: var(--font-display);
+  font-size: 22px;
+}
+
+.update-dialog-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.update-dialog-titles b {
+  color: #ffe4a8;
+  font-family: var(--font-display);
+  font-size: 24px;
+  letter-spacing: 3px;
+}
+
+.update-dialog-titles span {
+  color: #c9b78e;
+  font-size: 13px;
+  letter-spacing: 0.4px;
+}
+
+.update-dialog-notes {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(210, 166, 85, 0.22);
+  border-radius: 10px;
+  background: rgba(210, 166, 85, 0.08);
+  color: #e6d6b4;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.update-dialog-hint {
+  margin: 10px 0 0;
+  color: #9aa79a;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.update-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
 /* ================================================================
    手机竖屏布局（App WebView / 手机浏览器，宽度 ≤ 700 CSS px）
    桌面版仍是 900×1600 设计稿；窄屏不再整体缩小，而是以真实 CSS 像素重排，
@@ -2969,6 +3066,57 @@ kbd {
     padding: 0 11px;
     font-size: 12px;
     letter-spacing: 0.3px;
+  }
+
+  /* 手机上更新提示做成底部弹层：拇指够得到，避开刘海与手势条。 */
+  #ui .update-dialog {
+    align-items: flex-end;
+    padding: 12px 10px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  #ui .update-dialog-card {
+    width: 100%;
+    max-width: 100%;
+    padding: 18px 16px 14px;
+    border-radius: 18px;
+  }
+
+  #ui .update-dialog-seal {
+    width: 40px;
+    height: 40px;
+    font-size: 19px;
+  }
+
+  #ui .update-dialog-titles b {
+    font-size: 20px;
+    letter-spacing: 2px;
+  }
+
+  #ui .update-dialog-titles span {
+    font-size: 12px;
+  }
+
+  #ui .update-dialog-notes {
+    font-size: 13.5px;
+  }
+
+  #ui .update-dialog-hint {
+    font-size: 11.5px;
+  }
+
+  #ui .update-dialog-actions {
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  #ui .update-dialog-actions .trial-btn {
+    flex: 1 1 0;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  #ui .update-dialog-actions .trial-btn--ghost {
+    font-size: 14px;
   }
 
   /* 主舞台：沿用林的画面，只把文字 / 条 / 按钮放大为原生尺寸并放到树根附近 */
@@ -9904,5 +10052,163 @@ textarea:focus-visible,
 @media (prefers-reduced-motion: reduce) {
   .evolution-card {
     animation: none;
+  }
+}
+
+/* ================================================================
+   手机端可读性与点击区下限（2026-12-21 追加 · mobile-first）
+   巡检（390×844 / 360×640 / 412×915）发现：28 处文本小于 10.5px、6 类点击区高度不足 30px。
+   这里只调字号与可点区域，不改布局结构、事件与任何玩法逻辑；桌面 900×1600 不受影响。
+   ================================================================ */
+@media (max-width: 700px) {
+  /* —— 字号下限：原先 8.5–10px 的小字统一抬到 11px —— */
+  #ui .main-top .hud-realm span {
+    font-size: 11px;
+  }
+
+  #ui .main-top .power-label,
+  #ui .main-top .power-suffix,
+  #ui .main-top .res-pill--charges .res-cap {
+    font-size: 11px;
+  }
+
+  #ui .main-top .res-pill--charges .res-plus {
+    width: 16px;
+    height: 16px;
+    font-size: 11px;
+  }
+
+  #ui .stage-overlay .realm-strip-label,
+  #ui .stage-overlay .ring-chance,
+  #ui #ring-total {
+    font-size: 11px;
+  }
+
+  #ui .equip-layout .gear-name,
+  #ui .resonance-count,
+  #ui .resonance-school,
+  #ui .journey-goal-progress,
+  #ui .journey-reward,
+  #ui .evolution-path-title,
+  #ui .evolution-path-status,
+  #ui .evolution-chain-step {
+    font-size: 11px;
+  }
+
+  #ui .trial-skill-tag,
+  #ui .trial-skill-desc,
+  #ui .trial-skill-count,
+  #ui .trial-skill-tagline,
+  #ui .trial-skill-trigger,
+  #ui .trial-skill-chosen,
+  #ui .trial-prep-hint,
+  #ui .bottom-nav .quick-sub,
+  #ui .bottom-nav .chop-hint {
+    font-size: 11px;
+  }
+
+  /* —— 点击区：面板内按钮直接加高（所在行是自适应高度） —— */
+  #ui .journey-claim {
+    min-width: 64px;
+    height: 34px;
+    font-size: 14px;
+  }
+
+  #ui .preset-action {
+    height: 34px;
+  }
+
+  /* —— 点击区：顶栏 / 境界条 / 器位头 / 底部入口受固定高度限制，用不可见热区向外扩，不动布局 —— */
+  #ui .main-top .res-pill--charges,
+  #ui .stage-overlay .breakthrough-btn,
+  #ui .equip-head .stash-open-btn,
+  #ui .bottom-meta .guide-link {
+    position: relative;
+  }
+
+  #ui .main-top .res-pill--charges::after {
+    content: '';
+    position: absolute;
+    left: -2px;
+    right: -2px;
+    top: -6px;
+    bottom: -6px;
+  }
+
+  #ui .stage-overlay .breakthrough-btn::after {
+    content: '';
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: -5px;
+    bottom: -4px;
+  }
+
+  #ui .equip-head .stash-open-btn::after {
+    content: '';
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: -6px;
+    bottom: -3px;
+  }
+
+  #ui .bottom-meta .guide-link::after {
+    content: '';
+    position: absolute;
+    left: -2px;
+    right: -2px;
+    top: -6px;
+    bottom: -4px;
+  }
+
+  /* —— 器位头与底部入口：容器各加 4px，网格同步收 4px，整体位置不变 —— */
+  #ui .equip-head {
+    height: 28px;
+  }
+
+  #ui .equip-head .stash-open-btn {
+    height: 26px;
+    font-size: 12.5px;
+  }
+
+  #ui .equip-layout {
+    height: calc(100% - 31px);
+  }
+
+  #ui .bottom-meta {
+    height: 28px;
+  }
+
+  #ui .bottom-meta .guide-link {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12.5px;
+  }
+}
+
+/* 手机端可读性补充：异闻录小字与器物详情「护纹」按钮（2026-12-21 追加，续上条） */
+@media (max-width: 700px) {
+  #ui .codex-tab span,
+  #ui .codex-subtitle-note,
+  #ui .codex-subcount,
+  #ui .codex-evo-name,
+  #ui .codex-relic-quality,
+  #ui .codex-foot {
+    font-size: 11px;
+  }
+
+  #ui .detail-lock-btn {
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+}
+
+/* 手机端可读性补充：入口角标数字（2026-12-21 追加，续上条） */
+@media (max-width: 700px) {
+  #ui .journey-badge,
+  #ui .evolution-badge {
+    font-size: 11px;
   }
 }
