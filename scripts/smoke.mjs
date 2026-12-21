@@ -1629,8 +1629,124 @@ try {
   await mobilePage.locator('#daily-close').tap();
   await mobilePage.waitForTimeout(120);
   check(!(await mobilePage.locator('#daily-panel').isVisible()), '手机端点 × 应关闭日课面板');
+  await mobilePage.locator('#journey-btn').tap();
+  await mobilePage.waitForSelector('#journey-panel:not([hidden])', { timeout: 1000 });
+  await mobilePage.waitForTimeout(220);
+  const mobileJourneyFit = await mobilePage.evaluate(() => {
+    const panel = document.getElementById('journey-panel');
+    const card = panel.querySelector('.journey-card');
+    const box = card.getBoundingClientRect();
+    return {
+      left: box.left,
+      right: box.right,
+      scrollWidth: card.scrollWidth,
+      clientWidth: card.clientWidth,
+      rows: document.querySelectorAll('.journey-item').length,
+      groups: document.querySelectorAll('.journey-group').length,
+      badge: document.getElementById('journey-badge').textContent,
+    };
+  });
+  check(mobileJourneyFit.left >= 0 && mobileJourneyFit.right <= 390 && mobileJourneyFit.scrollWidth <= mobileJourneyFit.clientWidth + 1, '手机端行记面板应完整收在视口内，不横向溢出');
+  check(mobileJourneyFit.rows === 21 && mobileJourneyFit.groups === 6, '行记应有 21 条目标、6 个主题分组');
+  check(mobileJourneyFit.badge === '1', '手机砍出第一斧后，行记入口应出现 1 个可领徽标');
+  const mobileJourneyBefore = await gameState(mobilePage);
+  await mobilePage.locator('button.journey-claim[data-journey="0"]').tap();
+  await mobilePage.waitForTimeout(240);
+  const mobileJourneyAfter = await gameState(mobilePage);
+  check((mobileJourneyAfter.state.journeyClaimedMask & 1) === 1, '领取「第一斧」后应写入永久领取位');
+  check(mobileJourneyAfter.state.essence === mobileJourneyBefore.state.essence + 8, '「第一斧」应发放灵髓 +8');
+  check(((await mobilePage.locator('#hud-toast').textContent()) ?? '').includes('行记「第一斧」完成 · 桃露 +1 · 灵髓 +8'), '手机上领取行记后应提示奖励明细');
+  check((await mobilePage.locator('#journey-claimed').textContent()) === '1', '手机行记汇总的已领取数应更新为 1');
+  await mobilePage.screenshot({ path: join(shots, 'm0-24-mobile-journey.png') });
+  await mobilePage.locator('#journey-close').tap();
+  await mobilePage.waitForTimeout(120);
+  check(!(await mobilePage.locator('#journey-panel').isVisible()), '手机端点 × 应关闭行记面板');
+  await mobilePage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+  await mobilePage.waitForFunction(() => Boolean(window.__JIANMU?.game?.isBooted), undefined, { timeout: 30000 });
+  await mobilePage.waitForTimeout(350);
+  check((await gameState(mobilePage)).state.journeyClaimedMask === 1, '行记领取位应在手机刷新后永久保留');
   check(mobileErrors.length === 0, `手机端不应有页面错误：${mobileErrors.join(' | ')}`);
   await mobileContext.close();
+
+  // —— 行记（永久阶段目标）：21 条 / 6 组；领取校验、奖励、全部领取后称号与头像框 ——
+  const journeyContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const journeyPage = await journeyContext.newPage();
+  const journeyErrors = [];
+  journeyPage.on('pageerror', (error) => journeyErrors.push(`pageerror: ${error.message}`));
+  await journeyPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(journeyPage);
+  await journeyPage.waitForTimeout(200);
+  await journeyPage.locator('#journey-btn').click();
+  await journeyPage.waitForSelector('#journey-panel:not([hidden])', { timeout: 1000 });
+  await journeyPage.waitForTimeout(220);
+  const journeyInitial = await journeyPage.evaluate(() => ({
+    rows: document.querySelectorAll('.journey-item').length,
+    groups: document.querySelectorAll('.journey-group').length,
+    complete: document.getElementById('journey-complete').textContent,
+    total: document.getElementById('journey-total').textContent,
+    claimed: document.getElementById('journey-claimed').textContent,
+    disabled: document.querySelectorAll('button.journey-claim:disabled').length,
+    visible: !document.getElementById('journey-panel').hidden,
+  }));
+  check(journeyInitial.visible && journeyInitial.rows === 21 && journeyInitial.groups === 6, '桌面行记应打开并显示 21 条目标、6 个分组');
+  check(journeyInitial.complete === '0' && journeyInitial.claimed === '0' && journeyInitial.total === '21' && journeyInitial.disabled === 21, '新档行记应为 0 完成 / 0 领取，全部目标未达成时不可领取');
+  await journeyPage.screenshot({ path: join(shots, 'm0-23-journey.png') });
+  await journeyPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    const stats = { attack: 100, hp: 500, defense: 20, agility: 30, combo: 0.05, crit: 0.05, stun: 0, dodge: 0.03, lifesteal: 0.02, counter: 0.03 };
+    const makeItem = (slot) => ({ id: `journey-base-${slot}`, slotId: slot, qualityIndex: 8, name: `行者试器 ${slot + 1}`, power: 888, rune: slot < 9 ? 'crit' : 'essence', stats: { ...stats }, locked: false });
+    c.state.equipped = Array.from({ length: 12 }, (_, index) => makeItem(index));
+    c.state.tempers = Array.from({ length: 12 }, () => 10);
+    c.state.stash = Array.from({ length: 10 }, (_, index) => ({ ...makeItem(0), id: `journey-stash-${index}` }));
+    c.state.gearPresets[0] = { equipped: c.state.equipped.map((item) => (item ? { ...item, stats: { ...item.stats } } : null)), tempers: [...c.state.tempers] };
+    c.state.chops = 1;
+    c.state.drops = 1;
+    c.state.rootLevel = 9;
+    c.state.realmLevel = 8;
+    c.state.cultivation = 0;
+    c.state.towerCleared = 10;
+    c.state.journeyClaimedMask = 0;
+    c.state.essence = 0;
+    c.state.chopCharges = 1;
+    c.saveNow();
+    c.emitState('charges');
+  });
+  await journeyPage.waitForTimeout(280);
+  const journeyReady = await journeyPage.evaluate(() => ({
+    complete: document.getElementById('journey-complete').textContent,
+    claimed: document.getElementById('journey-claimed').textContent,
+    enabled: document.querySelectorAll('button.journey-claim:not(:disabled)').length,
+    badge: document.getElementById('journey-badge').hidden ? '' : document.getElementById('journey-badge').textContent,
+  }));
+  check(journeyReady.complete === '21' && journeyReady.claimed === '0' && journeyReady.enabled === 21, '所有条件达成后 21 条行记应全部可领取');
+  check(journeyReady.badge === '21', '行记入口徽标应显示 21 项可领');
+  const essenceBeforeJourney = (await gameState(journeyPage)).state.essence;
+  for (let goalIndex = 0; goalIndex < 21; goalIndex += 1) {
+    await journeyPage.locator(`button.journey-claim[data-journey="${goalIndex}"]`).click();
+    await journeyPage.waitForTimeout(35);
+  }
+  await journeyPage.waitForTimeout(250);
+  const journeyAfterAll = await gameState(journeyPage);
+  check(journeyAfterAll.state.journeyClaimedMask === (1 << 21) - 1, '逐条领取后行记 21 位领取掩码应全部置位');
+  check(journeyAfterAll.state.essence === essenceBeforeJourney + 1020, '全部行记应累计发放灵髓 1020');
+  check((await journeyPage.locator('#journey-claimed').textContent()) === '21', '行记汇总应显示已领取 21');
+  check((await journeyPage.locator('#honor-title').textContent()) === '建木行者', '全部行记领取后称号应变为「建木行者」');
+  check(await journeyPage.locator('.hud-avatar.is-journeyman').count() === 1, '全部行记领取后应点亮行者头像框');
+  check(await journeyPage.locator('#journey-badge').isHidden(), '全部领取后行记入口徽标应隐藏');
+  await journeyPage.screenshot({ path: join(shots, 'm0-25-journey-all-claimed.png') });
+  await journeyPage.locator('#journey-close').click();
+  await journeyPage.waitForTimeout(180);
+  check(!(await journeyPage.locator('#journey-panel').isVisible()), '桌面点 × 应关闭行记面板');
+  await journeyPage.reload({ waitUntil: 'networkidle', timeout: 30000 });
+  await journeyPage.waitForFunction(() => Boolean(window.__JIANMU?.game?.isBooted), undefined, { timeout: 30000 });
+  await journeyPage.waitForTimeout(350);
+  const journeyAfterReload = await gameState(journeyPage);
+  check(journeyAfterReload.state.journeyClaimedMask === (1 << 21) - 1, '行记领取状态应在重载后保留');
+  check((await journeyPage.locator('#honor-title').textContent()) === '建木行者', '重载后「建木行者」称号与行者头像框仍应生效');
+  check(await journeyPage.locator('.hud-avatar.is-journeyman').count() === 1, '重载后行者头像框仍应生效');
+  await journeyPage.screenshot({ path: join(shots, 'm0-26-journey-title.png') });
+  check(journeyErrors.length === 0, `行记流程不应有页面错误：${journeyErrors.join(' | ')}`);
+  await journeyContext.close();
 
   // v2 → v6：旧存档缺 tempers、器纹与属性，读入补默认并写回 v6，不丢进度。
   const migrationContext = await browser.newContext({
@@ -2004,6 +2120,17 @@ try {
           blocksOrdered: true,
           gearCells: mobileLayout.gearCells,
         },
+        journeyTest: {
+          goals: 21,
+          groups: 6,
+          firstClaimMask: 1,
+          mobilePersistence: true,
+          allClaimed: true,
+          totalRewardEssence: 1020,
+          finalTitle: '建木行者',
+          journeymanFrame: true,
+          reloadPersisted: true,
+        },
         trialEssenceGain: afterTrialReload.state.essence - beforeTrial.state.essence,
         towerClearedAfterReload: afterTrialReload.state.towerCleared,
         rootProbabilityTitle: rootTitle,
@@ -2036,6 +2163,10 @@ try {
           'm0-20-update.png',
           'm0-21-mobile.png',
           'm0-22-mobile-daily.png',
+          'm0-23-journey.png',
+          'm0-24-mobile-journey.png',
+          'm0-25-journey-all-claimed.png',
+          'm0-26-journey-title.png',
         ],
       },
       null,

@@ -9,6 +9,7 @@ import {
   DAILY_TASKS,
   DAILY_DEW_CHARGES,
   GEAR_PRESET_COUNT,
+  JOURNEY_GOALS,
   MAX_TEMPER_LEVEL,
   QUALITIES,
   REALMS,
@@ -35,6 +36,8 @@ import {
   dropCultivationGain,
   effectiveItemPower,
   ensureDailyReset,
+  isJourneyGoalClaimed,
+  isJourneyGoalComplete,
   loadState,
   localDateKey,
   nextChopChargeMs,
@@ -262,6 +265,7 @@ export class GameController {
     bus.on(EVENTS.uiApplyGearPreset, this.onApplyGearPreset);
     bus.on(EVENTS.uiClaimDailyDew, this.onClaimDailyDew);
     bus.on(EVENTS.uiClaimDailyTask, this.onClaimDailyTask);
+    bus.on(EVENTS.uiClaimJourneyGoal, this.onClaimJourneyGoal);
     bus.on(EVENTS.uiBuyChopCharges, this.onBuyChopCharges);
     bus.on(EVENTS.uiReset, this.onReset);
     bus.on(EVENTS.revealClosed, this.onRevealClosed);
@@ -453,6 +457,28 @@ export class GameController {
     if (gainedCharges > 0) rewardParts.push(`桃露 +${gainedCharges}`);
     if (task.rewardEssence > 0) rewardParts.push(`灵髓 +${task.rewardEssence}`);
     bus.emit(EVENTS.toast, { text: `日课「${task.title}」完成 · ${rewardParts.join(' · ')}`, tone: 'reward' });
+  };
+
+  /** 行记是永久目标：校验进度/领取位后，只发桃露与灵髓并立即存档。 */
+  private onClaimJourneyGoal = (goalIndex: unknown): void => {
+    if (this.revealOpen || this.trialActive || this.pendingDrop) return;
+    if (typeof goalIndex !== 'number' || !Number.isInteger(goalIndex)) return;
+    const goal = JOURNEY_GOALS[goalIndex];
+    if (!goal) return;
+    if (isJourneyGoalClaimed(this.state, goalIndex)) return;
+    if (!isJourneyGoalComplete(this.state, goal)) return;
+    this.refreshChopChargesForAction();
+
+    this.state.journeyClaimedMask |= 1 << goalIndex;
+    const gainedCharges = this.grantChopCharges(goal.rewardCharges);
+    this.state.essence += goal.rewardEssence;
+    this.syncAutoTimer();
+    this.saveNow();
+    this.emitState('charges');
+    const rewardParts: string[] = [];
+    if (gainedCharges > 0) rewardParts.push(`桃露 +${gainedCharges}`);
+    if (goal.rewardEssence > 0) rewardParts.push(`灵髓 +${goal.rewardEssence}`);
+    bus.emit(EVENTS.toast, { text: `行记「${goal.title}」完成 · ${rewardParts.join(' · ')}`, tone: 'reward' });
   };
 
   /** 领取/兑换前先把已经到账的自然回气算进去，避免少领。 */

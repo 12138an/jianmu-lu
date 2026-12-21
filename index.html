@@ -122,6 +122,7 @@
         <div class="bottom-meta">
           <div id="coach-tip" class="control-hint">点树 / <kbd>空格</kbd> / 大斧砍树 · 每次耗 1 次桃露</div>
           <div class="bottom-meta-actions">
+            <button id="journey-btn" type="button" class="guide-link journey-link" title="打开行记 · 永久阶段目标">行记<span id="journey-badge" class="journey-badge" hidden></span></button>
             <button id="guide-btn" type="button" class="guide-link" title="打开修行手札与当前建议">手札</button>
             <button id="debug-btn" type="button" class="debug-link" aria-expanded="false" title="调试面板（F1）">调试 <kbd>F1</kbd></button>
           </div>
@@ -379,6 +380,27 @@
                 <button id="guide-cta" type="button" class="guide-cta">开始修行</button>
               </div>
             </div>
+          </div>
+        </div>
+
+        <div id="journey-panel" class="journey-panel" hidden>
+          <div class="journey-card" role="dialog" aria-modal="true" aria-label="行记目标">
+            <button id="journey-close" type="button" class="journey-close" aria-label="关闭行记">×</button>
+            <div class="journey-head">
+              <span class="journey-seal" aria-hidden="true">记</span>
+              <div>
+                <div class="journey-kicker">建木行记 · 走过必留痕</div>
+                <h2 class="journey-title">行记</h2>
+              </div>
+            </div>
+            <p class="journey-lead">这些不是限时任务，而是你走过建木的印记。达成后手动领取桃露与灵髓；<b>全部行记领取完毕</b>可得称号「建木行者」与行者头像框。</p>
+            <div class="journey-summary" aria-live="polite">
+              <span>已完成 <b id="journey-complete">0</b> / <span id="journey-total">0</span></span>
+              <span>已领取 <b id="journey-claimed">0</b> / <span id="journey-total-2">0</span></span>
+              <div class="journey-progress" aria-hidden="true"><i id="journey-progress-fill"></i></div>
+            </div>
+            <div id="journey-groups" class="journey-groups"></div>
+            <div class="journey-foot">行记永久保留；奖励领取后不会随日课重置或换装消失。</div>
           </div>
         </div>
 

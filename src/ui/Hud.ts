@@ -23,6 +23,8 @@ import {
   DAILY_DEW_CHARGES,
   GEAR_PRESET_COUNT,
   GEAR_PRESET_NAMES,
+  JOURNEY_GOALS,
+  JOURNEY_GROUPS,
   RUNE_RESONANCE_LABELS,
   RUNE_RESONANCE_TIER_NAMES,
   RUNE_SCHOOL_NAMES,
@@ -47,6 +49,12 @@ import {
   equipmentEffects,
   formatRatePercent,
   isDailyTaskClaimed,
+  isJourneyAllClaimed,
+  isJourneyGoalClaimed,
+  isJourneyGoalComplete,
+  journeyClaimableCount,
+  journeyClaimedCount,
+  journeyGoalProgress,
   localDateKey,
   nextRingSkill,
   nextChopChargeMs,
@@ -229,6 +237,15 @@ export class Hud {
   private readonly guideBtnEl: HTMLButtonElement;
   private readonly guideAdviceEl: HTMLElement;
   private readonly coachTipEl: HTMLElement;
+  private readonly journeyBtnEl: HTMLButtonElement;
+  private readonly journeyBadgeEl: HTMLElement;
+  private readonly journeyPanelEl: HTMLElement;
+  private readonly journeyGroupsEl: HTMLElement;
+  private readonly journeyCompleteEl: HTMLElement;
+  private readonly journeyTotalEl: HTMLElement;
+  private readonly journeyTotal2El: HTMLElement;
+  private readonly journeyClaimedEl: HTMLElement;
+  private readonly journeyProgressFillEl: HTMLElement;
 
   private shownPower = 0;
   private powerRaf = 0;
@@ -278,6 +295,15 @@ export class Hud {
     this.guideBtnEl = byId<HTMLButtonElement>('guide-btn');
     this.guideAdviceEl = byId('guide-advice');
     this.coachTipEl = byId('coach-tip');
+    this.journeyBtnEl = byId<HTMLButtonElement>('journey-btn');
+    this.journeyBadgeEl = byId('journey-badge');
+    this.journeyPanelEl = byId('journey-panel');
+    this.journeyGroupsEl = byId('journey-groups');
+    this.journeyCompleteEl = byId('journey-complete');
+    this.journeyTotalEl = byId('journey-total');
+    this.journeyTotal2El = byId('journey-total-2');
+    this.journeyClaimedEl = byId('journey-claimed');
+    this.journeyProgressFillEl = byId('journey-progress-fill');
     this.realmStripEl = byId('realm-strip');
     this.realmNameEl = byId('realm-name');
     this.cultivationBarEl = this.realmStripEl.querySelector<HTMLElement>('.cultivation-bar') ?? this.realmStripEl;
@@ -442,6 +468,24 @@ export class Hud {
     byId('guide-cta').addEventListener('click', () => this.closeGuidePanel());
     this.guidePanelEl.addEventListener('click', (event) => {
       if (event.target === this.guidePanelEl) this.closeGuidePanel();
+    });
+    this.journeyBtnEl.addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.openJourneyPanel();
+    });
+    byId('journey-close').addEventListener('click', () => this.closeJourneyPanel());
+    this.journeyPanelEl.addEventListener('click', (event) => {
+      if (event.target === this.journeyPanelEl) this.closeJourneyPanel();
+    });
+    this.journeyGroupsEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button.journey-claim');
+      if (!button || button.disabled) return;
+      const goalIndex = Number(button.dataset.journey);
+      if (!Number.isInteger(goalIndex)) return;
+      audio.unlock();
+      bus.emit(EVENTS.uiClaimJourneyGoal, goalIndex);
     });
     this.chargeBtnEl.addEventListener('click', () => {
       audio.unlock();
@@ -632,6 +676,7 @@ export class Hud {
       this.tap();
       this.closeGearDetail();
       this.closeCharacterPanel();
+      this.closeJourneyPanel();
       bus.emit(EVENTS.uiStartTrial);
     });
     byId('trial-close').addEventListener('click', () => this.closeTrialPanel());
@@ -709,6 +754,11 @@ export class Hud {
     if (!this.guidePanelEl.hidden) {
       if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
       if (event.key === 'Escape') this.closeGuidePanel();
+      return;
+    }
+    if (!this.journeyPanelEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeJourneyPanel();
       return;
     }
     if (!this.dropChoiceEl.hidden) {
@@ -807,6 +857,7 @@ export class Hud {
     this.closeCharacterPanel();
     this.closeStashPanel();
     this.closeGuidePanel();
+    this.closeJourneyPanel();
     this.renderChargePanel();
     this.chargePanelEl.hidden = false;
   }
@@ -864,6 +915,7 @@ export class Hud {
     this.closeChargePanel();
     this.closeStashPanel();
     this.closeGuidePanel();
+    this.closeJourneyPanel();
     this.renderDailyPanel();
     this.dailyPanelEl.hidden = false;
   }
@@ -890,6 +942,7 @@ export class Hud {
     this.closeChargePanel();
     this.closeDailyPanel();
     this.closeStashPanel();
+    this.closeJourneyPanel();
     this.renderGuideAdvice(this.currentState);
     this.guidePanelEl.hidden = false;
   }
@@ -902,6 +955,123 @@ export class Hud {
       localStorage.setItem(GUIDE_SEEN_KEY, '1');
     } catch {
       // 本地存储不可用时只在本次会话收起手札。
+    }
+  }
+
+  private openJourneyPanel(): void {
+    if (this.revealOpen || !this.trialPanelEl.hidden) return;
+    this.closeGearDetail();
+    this.closeCharacterPanel();
+    this.closeChargePanel();
+    this.closeDailyPanel();
+    this.closeStashPanel();
+    this.closeGuidePanel();
+    this.renderJourneyPanel();
+    this.journeyPanelEl.hidden = false;
+  }
+
+  private closeJourneyPanel(): void {
+    if (this.journeyPanelEl.hidden) return;
+    this.journeyPanelEl.hidden = true;
+    this.releaseFocus();
+  }
+
+  private updateJourneyButton(state: GameState): void {
+    const claimable = journeyClaimableCount(state);
+    this.journeyBadgeEl.hidden = claimable <= 0;
+    this.journeyBadgeEl.textContent = claimable > 0 ? String(claimable) : '';
+    this.journeyBtnEl.title = claimable > 0 ? `打开行记 · 有 ${claimable} 项奖励可领取` : '打开行记 · 永久阶段目标';
+  }
+
+  private renderJourneyPanel(state: GameState | null = this.currentState): void {
+    if (!state) return;
+    const total = JOURNEY_GOALS.length;
+    const claimedTotal = journeyClaimedCount(state);
+    const completedTotal = JOURNEY_GOALS.filter((goal) => isJourneyGoalComplete(state, goal)).length;
+    this.journeyCompleteEl.textContent = String(completedTotal);
+    this.journeyClaimedEl.textContent = String(claimedTotal);
+    this.journeyTotalEl.textContent = String(total);
+    this.journeyTotal2El.textContent = String(total);
+    this.journeyProgressFillEl.style.width = `${Math.round((claimedTotal / total) * 100)}%`;
+    this.journeyGroupsEl.replaceChildren();
+
+    for (const group of JOURNEY_GROUPS) {
+      const entries = JOURNEY_GOALS
+        .map((goal, index) => ({ goal, index }))
+        .filter((entry) => entry.goal.group === group.id);
+      if (entries.length === 0) continue;
+      const section = document.createElement('section');
+      section.className = 'journey-group';
+      section.dataset.group = group.id;
+      const head = document.createElement('div');
+      head.className = 'journey-group-head';
+      const title = document.createElement('h3');
+      title.className = 'journey-group-title';
+      title.textContent = group.title;
+      const count = document.createElement('span');
+      count.className = 'journey-group-count';
+      const groupCompleted = entries.filter((entry) => isJourneyGoalComplete(state, entry.goal)).length;
+      count.textContent = `${groupCompleted} / ${entries.length}`;
+      head.append(title, count);
+      const list = document.createElement('div');
+      list.className = 'journey-group-list';
+
+      for (const { goal, index } of entries) {
+        const progress = journeyGoalProgress(state, goal);
+        const complete = progress >= goal.target;
+        const claimed = isJourneyGoalClaimed(state, index);
+        const row = document.createElement('div');
+        row.className = `journey-item${complete ? ' is-complete' : ''}${claimed ? ' is-claimed' : ''}`;
+        row.dataset.journey = String(index);
+
+        const info = document.createElement('div');
+        info.className = 'journey-goal-info';
+        const titleLine = document.createElement('div');
+        titleLine.className = 'journey-goal-head';
+        const goalTitle = document.createElement('b');
+        goalTitle.className = 'journey-goal-title';
+        goalTitle.textContent = goal.title;
+        const progressText = document.createElement('span');
+        progressText.className = 'journey-goal-progress';
+        progressText.textContent = `${progress} / ${goal.target}`;
+        titleLine.append(goalTitle, progressText);
+        const desc = document.createElement('span');
+        desc.className = 'journey-goal-desc';
+        desc.textContent = goal.desc;
+        const track = document.createElement('div');
+        track.className = 'journey-bar';
+        track.setAttribute('role', 'progressbar');
+        track.setAttribute('aria-label', `${goal.title}进度`);
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', String(goal.target));
+        track.setAttribute('aria-valuenow', String(progress));
+        const fill = document.createElement('i');
+        fill.style.width = `${Math.round((progress / goal.target) * 100)}%`;
+        track.append(fill);
+        info.append(titleLine, desc, track);
+
+        const side = document.createElement('div');
+        side.className = 'journey-side';
+        const rewards = document.createElement('div');
+        rewards.className = 'journey-rewards';
+        for (const text of [`桃露 +${goal.rewardCharges}`, `灵髓 +${goal.rewardEssence}`]) {
+          const reward = document.createElement('span');
+          reward.className = 'journey-reward';
+          reward.textContent = text;
+          rewards.append(reward);
+        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `journey-claim${claimed ? ' is-claimed' : ''}`;
+        button.dataset.journey = String(index);
+        button.disabled = !complete || claimed;
+        button.textContent = claimed ? '已领' : complete ? '领取' : '未完成';
+        side.append(rewards, button);
+        row.append(info, side);
+        list.append(row);
+      }
+      section.append(head, list);
+      this.journeyGroupsEl.append(section);
     }
   }
 
@@ -976,6 +1146,7 @@ export class Hud {
     this.closeDailyPanel();
     this.closeStashPanel();
     this.closeGuidePanel();
+    this.closeJourneyPanel();
     this.renderStashPanel();
     this.stashPanelEl.hidden = false;
   }
@@ -1178,6 +1349,7 @@ export class Hud {
     this.closeDailyPanel();
     this.closeStashPanel();
     this.closeGuidePanel();
+    this.closeJourneyPanel();
     this.dropChoiceEl.style.setProperty('--q', quality.color);
     this.dropChoiceEl.classList.toggle('is-rare', quality.reveal);
     this.dropChoiceQualityEl.textContent = `${quality.name}品`;
@@ -1376,6 +1548,7 @@ export class Hud {
     this.closeCharacterPanel();
     this.closeStashPanel();
     this.closeGuidePanel();
+    this.closeJourneyPanel();
     this.selectedSlot = slotId;
     this.gearDetailEl.hidden = false;
     this.renderGearDetail();
@@ -1392,6 +1565,7 @@ export class Hud {
     this.closeGearDetail();
     this.closeStashPanel();
     this.closeGuidePanel();
+    this.closeJourneyPanel();
     this.characterPanelEl.hidden = false;
   }
 
@@ -1819,6 +1993,7 @@ export class Hud {
       this.closeDailyPanel();
       this.closeStashPanel();
       this.closeGuidePanel();
+      this.closeJourneyPanel();
       this.hudToastEl.hidden = true;
       window.clearTimeout(this.breakthroughTimer);
       this.breakthroughOverlayEl.hidden = true;
@@ -1855,6 +2030,8 @@ export class Hud {
     this.chopHintEl.textContent = state.chopCharges <= 0 ? '桃露不足' : `余 ${formatNumber(state.chopCharges)} 次`;
     if (!this.chargePanelEl.hidden) this.renderChargePanel();
     this.updateDailyBar(state);
+    this.updateJourneyButton(state);
+    if (!this.journeyPanelEl.hidden) this.renderJourneyPanel(state);
     this.renderRealm(state);
     this.updateCoachTip(state);
     if (!this.guidePanelEl.hidden) this.renderGuideAdvice(state);
@@ -1878,9 +2055,12 @@ export class Hud {
     const critChance = totalCritChance(state.rootLevel, state.equipped, attributes);
     this.critStatEl.textContent = `${Math.round(critChance * 100)}%`;
     const allTrialCleared = state.towerCleared >= TRIAL_FLOORS.length;
-    this.honorTitleEl.textContent = allTrialCleared ? '镇祟真人' : '寻道';
-    this.honorTitleEl.classList.toggle('is-honor', allTrialCleared);
+    const allJourneyClaimed = isJourneyAllClaimed(state);
+    this.honorTitleEl.textContent = allJourneyClaimed ? '建木行者' : allTrialCleared ? '镇祟真人' : '寻道';
+    this.honorTitleEl.classList.toggle('is-honor', allTrialCleared || allJourneyClaimed);
+    this.honorTitleEl.classList.toggle('is-journey-honor', allJourneyClaimed);
     document.querySelector('.hud-avatar')?.classList.toggle('is-zhensu', allTrialCleared);
+    document.querySelector('.hud-avatar')?.classList.toggle('is-journeyman', allJourneyClaimed);
     byId('trial-tile-state').textContent = allTrialCleared ? '圆满' : `第${state.towerCleared + 1}层`;
     byId('trial-btn').title = allTrialCleared
       ? '镇祟塔 · 已清净，可重游末层'

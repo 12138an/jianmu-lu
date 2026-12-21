@@ -2,7 +2,7 @@
 
 个人自娱的单机修仙放置游戏，项目与全部工作文件都在 **`D:\work\建木录`**。
 
-当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
+当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、21 条永久行记目标与「建木行者」称号/头像框、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
 
 > **本轮重做（2026-12-20）：** 按试玩反馈，从桌面仪表盘改成 **900×1600 的 9:16 竖屏**，尽量贴近《寻道大千》的主界面感觉：左上圆形头像 + 角色名 + 道行 + 灵髓资源；顶部传闻条；深青墨色林间主舞台（月轮、雾气、建木、小妖）；根脉名与境界盖在树根处；修为条（年轮）+ 右侧「养根」金钮；四维横排；4×3 十二器格 + 右侧最近所得竖列；底部四枚功能图标夹着正中央的圆形金色「砍树」大按钮。六项战斗属性仍收进「详细属性」面板，点四维横条或底部「属性」打开。
 >
@@ -60,6 +60,20 @@
 - 十二器板固定 `bottom:124px`、高 232px、4×3 器格保留全部 12 格（字形 27px、名字 12px），隐藏右侧「最近所得」侧栏；藏器匣按钮在板右上角。底部导航 90px 高：自动 / 音效 / 大斧 / 祟试 / 属性，图标 30px、标签 13px、大斧 84×84；底部提示条 11px 并在手机隐藏「调试 F1」入口（手札保留）。
 - 浮层全部改为单列可滚动且绝不横向溢出：手札四步单列、藏器预设单列 / 藏器两列、属性面板两栏字段改单列、日课说明放到标题下一行不再被截断（「挥斧」不再显示「挥…」）、祟试隐藏小字题词保住完整敌名、三签三张改单列、掉宝对比面板贴底卡片、渡劫 / 破境卡 `min-width:0`、器格详情 / 桃露面板全宽可滚。CSS 末尾新增 `手机竖屏布局（App WebView / 手机浏览器，宽度 ≤ 700 CSS px）` 大段，所有覆盖带 `#ui` 前缀。
 - 自动验收：smoke 新增 390×844 `isMobile + hasTouch` context：手札自动弹出后可点 → `#ui` transform 计算为 `none`、`#shell` 铺满 390×844、`document.scrollWidth<=390`、提示字号≥10.5、12 个器格仍在；根脉→境界→年轮→十二器→底部提示→底部导航的 `getBoundingClientRect` 依次不重叠；触摸点 `#chop-btn` 后 chops +1；点 `#daily-btn` 后日课卡片 right≤390 / scrollWidth≤clientWidth、`.daily-desc` 不溢出 → 截图 `m0-21-mobile.png`（主屏）、`m0-22-mobile-daily.png`（日课）→ 点 × 关闭；手机 context 无 pageerror。另人工截图审过手机手札、属性、桃露、藏器匣、掉宝对比、器格详情、祟试、三签、渡劫，均在 390×844 视口内（360×800 / 360×740 主屏也验过无重叠）。summary 新增 `mobileTest {viewport:'390x844', uiTransform:'none', shell:[390,844], scrollWidth:390, coachFont:11, blocksOrdered:true, gearCells:12}`。
+
+### 行记目标（永久阶段目标，v0.3.0 后续更新）
+
+- **入口**：底部提示条 `#journey-btn`「行记」（紧挨「手札」），有可领取目标时按钮右上出现金色数字徽标（手机也显示）。浮层 `#journey-panel` 内按主题列出 21 条永久目标、进度条、`当前 / 目标`、奖励与「未完成 / 领取 / 已领」按钮；**不随日课重置，不新增货币，也没有限时或红点强迫**。
+- **六组 21 条**（顺序固定，`journeyClaimedMask` 按下标 i 置位）：
+  - 初入建木：第一斧（砍 1 次）、初识遗物（1 次掉落结清）、初淬（任一器位 +1）、未雨绸缪（保存 1 套预设）。
+  - 十二器：半身器装（6 件）、十二器齐（12 件）、器阶十重（任一器位 +10）、圣品入器（任一已装备遗物品质 ≥ 圣品）。
+  - 器纹流派：一脉初成（任一器纹 3 件）、双脉并修（两种器纹各 3 件）、九纹同鸣（任一器纹 9 件）。
+  - 境界根脉：初渡雷劫（筑基）、元婴境（realmLevel≥3）、证得真仙（realmLevel≥8）、根深叶茂（根脉 6）、合道（根脉 9）。
+  - 镇祟塔：三层清净、九层皆净、镇祟塔圆满（towerCleared≥10）。
+  - 藏器匣：旧器归匣（匣中有 1 件）、藏器十格（匣中有 10 件）。
+- **奖励**：每条手动领取，合计桃露 +40（受 30 上限影响，满额时只显示实际到账）与灵髓 +1020；领取后写入永久 `journeyClaimedMask` 并立即存档。领取前校验进度与领取位；掉落选择 / 祟试 / 新录 / 渡劫进行时不能领。全部 21 条领取完毕自动获得称号 **「建木行者」** 与行者头像框（`.hud-avatar.is-journeyman`，青金叶环光圈）；称号优先于镇祟塔圆满的「镇祟真人」，镇祟金框仍保留为底框，行者框叠亮。
+- **实现**：`rules.ts` 的 `JOURNEY_GROUPS / JOURNEY_GOALS / journeyGoalProgress / isJourneyGoalClaimed / isJourneyGoalComplete / journeyClaimableCount / journeyClaimedCount / isJourneyAllClaimed`；`GameState.journeyClaimedMask`（`createInitialState` 0，`parseSave` clamp 到 `(1<<21)-1`，旧档补 0，重置清空）；`EVENTS.uiClaimJourneyGoal`；`controller.onClaimJourneyGoal`（grantChopCharges + essence、saveNow、emit stateSync 'charges'、toast `行记「…」完成 · 桃露 +n · 灵髓 +m`）；HUD 字段/点击委托/滚动重绘/徽标/`isJourneyAllClaimed` 称号与头像框切换，Escape / 点击遮罩 / × 关闭，并与其他浮层互斥。`style.css` 末尾新增行记桌面样式（双列、860 宽卡）与手机单列（≤700px、全宽可滚）。
+- **自动验收**：手机 context 在 390×844 上打开行记（21 条 / 6 组）、卡片无横向溢出、砍一刀后徽标 =1、点领第一斧后 `mask&1=1`、灵髓 +8、toast 含「行记「第一斧」完成 · 桃露 +1 · 灵髓 +8」、汇总已领 1、× 关闭、刷新后 mask 仍为 1。独立桌面 context：新档 0 完成 0 领取且 21 个按钮全 disabled；注入全条件（十二器全圣品、全器纹/双流派、+10、9 根、真仙、通关、10 藏器、预设）后 21 可领、徽标 21；逐条点击 21 次后 mask=2097151、灵髓 +1020、汇总已领 21、称号「建木行者」、`.hud-avatar.is-journeyman` 存在、徽标隐藏；关闭并重载后 mask / 称号 / 头像框仍保留。截图 `m0-23-journey.png`（桌面新档行记）、`m0-24-mobile-journey.png`（手机领第一斧）、`m0-25-journey-all-claimed.png`（全部已领）、`m0-26-journey-title.png`（建木行者主屏）。summary 新增 `journeyTest {goals:21, groups:6, firstClaimMask:1, mobilePersistence:true, allClaimed:true, totalRewardEssence:1020, finalTitle:'建木行者', journeymanFrame:true, reloadPersisted:true}`。
 
 也可以手动在 `D:\work\建木录` 下执行：
 
@@ -152,6 +166,14 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 ![手机竖屏主界面（390×844）：铺满全屏、可读字号与 4×3 器格，底部大斧与导航不再缩成小人国](docs/screenshots/m0-21-mobile.png)
 
 ![手机日课面板（390×844）：单列可滚动，说明换行完整显示](docs/screenshots/m0-22-mobile-daily.png)
+
+![行记目标：21 条永久阶段目标、六组主题、进度条与手动领取奖励](docs/screenshots/m0-23-journey.png)
+
+![手机行记面板（390×844）：单列可滚动，领取「第一斧」后提示桃露 +1 · 灵髓 +8](docs/screenshots/m0-24-mobile-journey.png)
+
+![全部 21 条行记领取完毕：汇总 21 / 21，所有目标已领](docs/screenshots/m0-25-journey-all-claimed.png)
+
+![行记圆满主屏：称号变为「建木行者」，头像点亮青金叶环行者头像框](docs/screenshots/m0-26-journey-title.png)
 
 > 以上截图由自动验收脚本截取；画面里的高额道行与灵髓是测试注入值，用来看 UI、树形、器纹与数值，不是正常开局。旧版横屏总览图 `m0-07-root-stages.jpg` 已随改版删除。
 

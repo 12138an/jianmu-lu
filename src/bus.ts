@@ -47,6 +47,7 @@ export const EVENTS = {
   uiDropChoice: 'ui:drop-choice',
   uiClaimDailyDew: 'ui:claim-daily-dew',
   uiClaimDailyTask: 'ui:claim-daily-task',
+  uiClaimJourneyGoal: 'ui:claim-journey-goal',
   uiBuyChopCharges: 'ui:buy-chop-charges',
   uiReset: 'ui:reset',
 } as const;

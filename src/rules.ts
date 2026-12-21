@@ -1093,6 +1093,8 @@ export interface GameState {
   dailyTrialWins: number;
   /** 位掩码：第 i 位为 1 表示 DAILY_TASKS[i] 今天已经领过奖励。 */
   dailyClaimedMask: number;
+  /** 位掩码：第 i 位为 1 表示 JOURNEY_GOALS[i] 的奖励已经领取。行记是永久目标，不随日课重置。 */
+  journeyClaimedMask: number;
   /** 祟试已经通过的最低层数（0 = 尚未开张，1 = 第一层已过，…，10 = 十层皆净 / 镇祟塔圆满）。 */
   towerCleared: number;
   /** 藏器匣：替换下来的旧遗物自动收入这里（最多 STASH_CAPACITY 件）。 */
@@ -1259,6 +1261,7 @@ export function createInitialState(): GameState {
     dailyUpgrades: 0,
     dailyTrialWins: 0,
     dailyClaimedMask: 0,
+    journeyClaimedMask: 0,
     towerCleared: 0,
     stash: [],
     gearPresets: Array.from({ length: GEAR_PRESET_COUNT }, () => null),
@@ -1322,6 +1325,81 @@ export function dailyTaskProgress(state: GameState, task: DailyTaskDef): number 
 
 export function isDailyTaskClaimed(state: GameState, taskId: number): boolean {
   return (state.dailyClaimedMask & (1 << taskId)) !== 0;
+}
+
+/** 行记（永久阶段目标）：不重置、不新增货币，完成后手动领取桃露 / 灵髓。 */
+export type JourneyGroupId = 'start' | 'gear' | 'rune' | 'realm' | 'tower' | 'stash';
+export interface JourneyGroupDef {
+  id: JourneyGroupId;
+  title: string;
+}
+export const JOURNEY_GROUPS: readonly JourneyGroupDef[] = [
+  { id: 'start', title: '初入建木' },
+  { id: 'gear', title: '十二器' },
+  { id: 'rune', title: '器纹流派' },
+  { id: 'realm', title: '境界根脉' },
+  { id: 'tower', title: '镇祟塔' },
+  { id: 'stash', title: '藏器匣' },
+];
+export interface JourneyGoalDef {
+  id: string;
+  group: JourneyGroupId;
+  title: string;
+  desc: string;
+  target: number;
+  rewardCharges: number;
+  rewardEssence: number;
+  metric: (state: GameState) => number;
+}
+/** 顺序不可随意调整：journeyClaimedMask 按数组下标记位。 */
+export const JOURNEY_GOALS: readonly JourneyGoalDef[] = [
+  { id: 'first-chop', group: 'start', title: '第一斧', desc: '挥出第一斧，砍一次树', target: 1, rewardCharges: 1, rewardEssence: 8, metric: (s) => s.chops },
+  { id: 'first-drop', group: 'start', title: '初识遗物', desc: '第一次结清一件掉落遗物', target: 1, rewardCharges: 1, rewardEssence: 10, metric: (s) => s.drops },
+  { id: 'first-temper', group: 'start', title: '初淬', desc: '将任意器位淬炼到一阶', target: 1, rewardCharges: 1, rewardEssence: 12, metric: (s) => Math.max(0, ...s.tempers) },
+  { id: 'first-preset', group: 'start', title: '未雨绸缪', desc: '在藏器匣保存一套换装预设', target: 1, rewardCharges: 1, rewardEssence: 15, metric: (s) => s.gearPresets.filter((preset) => preset !== null).length },
+  { id: 'gear-six', group: 'gear', title: '半身器装', desc: '穿戴六件遗物', target: 6, rewardCharges: 1, rewardEssence: 15, metric: (s) => s.equipped.filter((item) => item !== null).length },
+  { id: 'gear-twelve', group: 'gear', title: '十二器齐', desc: '十二个器位全部穿戴遗物', target: 12, rewardCharges: 2, rewardEssence: 40, metric: (s) => s.equipped.filter((item) => item !== null).length },
+  { id: 'temper-ten', group: 'gear', title: '器阶十重', desc: '将任意器位淬炼到十阶', target: 10, rewardCharges: 2, rewardEssence: 80, metric: (s) => Math.max(0, ...s.tempers) },
+  { id: 'quality-sheng', group: 'gear', title: '圣品入器', desc: '穿戴任意一件圣品或更高品质的遗物', target: 1, rewardCharges: 2, rewardEssence: 100, metric: (s) => s.equipped.filter((item) => item !== null && item.qualityIndex >= 7).length },
+  { id: 'school-first', group: 'rune', title: '一脉初成', desc: '任意一种器纹共鸣达到一重（3 件）', target: 3, rewardCharges: 2, rewardEssence: 20, metric: (s) => Math.max(0, ...Object.values(runeCounts(s.equipped))) },
+  { id: 'school-two', group: 'rune', title: '双脉并修', desc: '同时有两种器纹各达到 3 件', target: 2, rewardCharges: 2, rewardEssence: 30, metric: (s) => Object.values(runeCounts(s.equipped)).filter((count) => count >= 3).length },
+  { id: 'resonance-nine', group: 'rune', title: '九纹同鸣', desc: '任意一种器纹达到三重（9 件）', target: 9, rewardCharges: 3, rewardEssence: 60, metric: (s) => Math.max(0, ...Object.values(runeCounts(s.equipped))) },
+  { id: 'realm-first', group: 'realm', title: '初渡雷劫', desc: '首次渡劫，踏入筑基境', target: 1, rewardCharges: 2, rewardEssence: 30, metric: (s) => s.realmLevel },
+  { id: 'realm-yuanying', group: 'realm', title: '元婴境', desc: '修至元婴境，丹破婴生', target: 3, rewardCharges: 2, rewardEssence: 60, metric: (s) => s.realmLevel },
+  { id: 'realm-zhenxian', group: 'realm', title: '证得真仙', desc: '修至真仙境，脱凡入仙', target: 8, rewardCharges: 3, rewardEssence: 120, metric: (s) => s.realmLevel },
+  { id: 'root-six', group: 'realm', title: '根深叶茂', desc: '建木根脉达到六阶', target: 6, rewardCharges: 2, rewardEssence: 60, metric: (s) => s.rootLevel },
+  { id: 'root-nine', group: 'realm', title: '合道', desc: '建木根脉达到九阶', target: 9, rewardCharges: 3, rewardEssence: 120, metric: (s) => s.rootLevel },
+  { id: 'tower-three', group: 'tower', title: '三层清净', desc: '首通镇祟塔第三层', target: 3, rewardCharges: 2, rewardEssence: 30, metric: (s) => s.towerCleared },
+  { id: 'tower-nine', group: 'tower', title: '九层皆净', desc: '首通镇祟塔第九层', target: 9, rewardCharges: 2, rewardEssence: 60, metric: (s) => s.towerCleared },
+  { id: 'tower-ten', group: 'tower', title: '镇祟塔圆满', desc: '击败终章镇祟王，十层皆净', target: 10, rewardCharges: 3, rewardEssence: 100, metric: (s) => s.towerCleared },
+  { id: 'stash-first', group: 'stash', title: '旧器归匣', desc: '藏器匣中至少有一件旧器', target: 1, rewardCharges: 1, rewardEssence: 15, metric: (s) => s.stash.length },
+  { id: 'stash-ten', group: 'stash', title: '藏器十格', desc: '藏器匣一次存有十件旧器', target: 10, rewardCharges: 2, rewardEssence: 35, metric: (s) => s.stash.length },
+];
+const JOURNEY_FULL_MASK = (1 << JOURNEY_GOALS.length) - 1;
+/** 行记当前进度（封顶在目标值），用于界面与领取校验。 */
+export function journeyGoalProgress(state: GameState, goal: JourneyGoalDef): number {
+  const value = Number.isFinite(goal.metric(state)) ? Math.trunc(goal.metric(state)) : 0;
+  return Math.min(goal.target, Math.max(0, value));
+}
+export function isJourneyGoalClaimed(state: GameState, goalIndex: number): boolean {
+  return (state.journeyClaimedMask & (1 << goalIndex)) !== 0;
+}
+export function isJourneyGoalComplete(state: GameState, goal: JourneyGoalDef): boolean {
+  return journeyGoalProgress(state, goal) >= goal.target;
+}
+export function journeyClaimableCount(state: GameState): number {
+  let count = 0;
+  for (let index = 0; index < JOURNEY_GOALS.length; index += 1) {
+    if (!isJourneyGoalClaimed(state, index) && isJourneyGoalComplete(state, JOURNEY_GOALS[index])) count += 1;
+  }
+  return count;
+}
+export function journeyClaimedCount(state: GameState): number {
+  return JOURNEY_GOALS.reduce((count, _goal, index) => count + (isJourneyGoalClaimed(state, index) ? 1 : 0), 0);
+}
+/** 二十一条行记全部领取后，获得称号「建木行者」与行者头像框。 */
+export function isJourneyAllClaimed(state: GameState): boolean {
+  return (state.journeyClaimedMask & JOURNEY_FULL_MASK) === JOURNEY_FULL_MASK;
 }
 
 export function clampRealmLevel(value: number): number {
@@ -1569,6 +1647,7 @@ function parseSave(raw: unknown): GameState | null {
     dailyUpgrades: clampInt(raw.dailyUpgrades, 0, Number.MAX_SAFE_INTEGER, 0),
     dailyTrialWins: clampInt(raw.dailyTrialWins, 0, Number.MAX_SAFE_INTEGER, 0),
     dailyClaimedMask: clampInt(raw.dailyClaimedMask, 0, (1 << DAILY_TASKS.length) - 1, 0),
+    journeyClaimedMask: clampInt(raw.journeyClaimedMask, 0, JOURNEY_FULL_MASK, 0),
     towerCleared,
     stash,
     gearPresets,

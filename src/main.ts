@@ -39,7 +39,7 @@ window.addEventListener(
     // 任何打开的面板 / 演出层都先吃住键盘，避免空格在面板后面误扣桃露。
     const modalIds = [
       'drop-choice', 'reveal', 'trial-panel', 'character-panel', 'gear-detail',
-      'charge-panel', 'daily-panel', 'stash-panel', 'guide-panel', 'breakthrough-overlay', 'debug-panel',
+      'charge-panel', 'daily-panel', 'stash-panel', 'guide-panel', 'journey-panel', 'breakthrough-overlay', 'debug-panel',
     ];
     if (modalIds.some((id) => {
       const element = document.getElementById(id);
