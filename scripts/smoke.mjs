@@ -1561,6 +1561,77 @@ try {
   await page.waitForTimeout(300);
   check(await page.locator('#update-pill').isHidden(), '回到最新构建后更新胶囊应隐藏');
 
+  // —— 手机竖屏重排（390×844）：不再缩小 900 设计稿，顶部/底部和所有区块互不重叠 ——
+  const mobileContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 1,
+    isMobile: true,
+    hasTouch: true,
+  });
+  const mobilePage = await mobileContext.newPage();
+  const mobileErrors = [];
+  mobilePage.on('pageerror', (error) => mobileErrors.push(`pageerror: ${error.message}`));
+  await mobilePage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  const mobileGuideOpened = await waitForGame(mobilePage);
+  await mobilePage.waitForTimeout(250);
+  check(mobileGuideOpened === true, '手机端首次打开也应弹出可读的手札（单列布局）');
+  const mobileLayout = await mobilePage.evaluate(() => {
+    const rect = (selector) => {
+      const box = document.querySelector(selector).getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, width: box.width, height: box.height };
+    };
+    return {
+      inner: [window.innerWidth, window.innerHeight],
+      scrollWidth: document.documentElement.scrollWidth,
+      uiTransform: getComputedStyle(document.getElementById('ui')).transform,
+      shell: rect('#shell'),
+      root: rect('.root-block'),
+      realm: rect('#realm-strip'),
+      progress: rect('.progress-line'),
+      equip: rect('.equip-board'),
+      meta: rect('.bottom-meta'),
+      nav: rect('.bottom-nav'),
+      coachFont: parseFloat(getComputedStyle(document.getElementById('coach-tip')).fontSize),
+      gearCells: document.querySelectorAll('.gear-cell').length,
+    };
+  });
+  check(mobileLayout.uiTransform === 'none', '手机竖屏不应再把 900px 设计稿整体缩小，UI transform 应为 none');
+  check(mobileLayout.shell.top === 0 && Math.abs(mobileLayout.shell.bottom - 844) < 1 && Math.abs(mobileLayout.shell.width - 390) < 1, '手机端页面应铺满整个 390×844 视口，不留上下黑边');
+  check(mobileLayout.scrollWidth <= 390, '手机主界面不应出现横向溢出');
+  check(mobileLayout.coachFont >= 10.5, `手机端提示字号应可读（至少 10.5px，实际 ${mobileLayout.coachFont}）`);
+  check(mobileLayout.gearCells === 12, '手机端仍应保留全部 12 个器格');
+  check(
+    mobileLayout.root.bottom <= mobileLayout.realm.top + 0.5 &&
+      mobileLayout.realm.bottom <= mobileLayout.progress.top + 0.5 &&
+      mobileLayout.progress.bottom <= mobileLayout.equip.top + 0.5 &&
+      mobileLayout.equip.bottom <= mobileLayout.meta.top + 0.5 &&
+      mobileLayout.meta.bottom <= mobileLayout.nav.top + 0.5,
+    '手机端顶部/根脉/境界/年轮/十二器/底部提示与导航区块应顺序排列且互不重叠',
+  );
+  await mobilePage.screenshot({ path: join(shots, 'm0-21-mobile.png') });
+  const mobileBefore = await gameState(mobilePage);
+  await mobilePage.locator('#chop-btn').tap();
+  await mobilePage.waitForTimeout(160);
+  check((await gameState(mobilePage)).state.chops === mobileBefore.state.chops + 1, '手机触摸大斧应能正常砍树');
+  await mobilePage.locator('#daily-btn').tap();
+  await mobilePage.waitForSelector('#daily-panel:not([hidden])', { timeout: 1000 });
+  await mobilePage.waitForTimeout(260);
+  const mobileDailyFit = await mobilePage.evaluate(() => {
+    const panel = document.getElementById('daily-panel');
+    const card = panel.querySelector('.daily-card');
+    const desc = panel.querySelector('.daily-desc');
+    const box = card.getBoundingClientRect();
+    return { left: box.left, right: box.right, width: box.width, scrollWidth: card.scrollWidth, clientWidth: card.clientWidth, descOverflow: desc ? desc.scrollWidth > desc.clientWidth + 1 : false };
+  });
+  check(mobileDailyFit.left >= 0 && mobileDailyFit.right <= 390 && mobileDailyFit.scrollWidth <= mobileDailyFit.clientWidth + 1, '手机端今日日课面板应完整收在视口内');
+  check(!mobileDailyFit.descOverflow, '手机端日课说明应自动换到第二行，不应被截成省略号');
+  await mobilePage.screenshot({ path: join(shots, 'm0-22-mobile-daily.png') });
+  await mobilePage.locator('#daily-close').tap();
+  await mobilePage.waitForTimeout(120);
+  check(!(await mobilePage.locator('#daily-panel').isVisible()), '手机端点 × 应关闭日课面板');
+  check(mobileErrors.length === 0, `手机端不应有页面错误：${mobileErrors.join(' | ')}`);
+  await mobileContext.close();
+
   // v2 → v6：旧存档缺 tempers、器纹与属性，读入补默认并写回 v6，不丢进度。
   const migrationContext = await browser.newContext({
     viewport: { width: 1280, height: 720 },
@@ -1924,6 +1995,15 @@ try {
           remoteManifestVersion: '9.9.9',
           reloadedToLatest: true,
         },
+        mobileTest: {
+          viewport: '390x844',
+          uiTransform: mobileLayout.uiTransform,
+          shell: mobileLayout.inner,
+          scrollWidth: mobileLayout.scrollWidth,
+          coachFont: mobileLayout.coachFont,
+          blocksOrdered: true,
+          gearCells: mobileLayout.gearCells,
+        },
         trialEssenceGain: afterTrialReload.state.essence - beforeTrial.state.essence,
         towerClearedAfterReload: afterTrialReload.state.towerCleared,
         rootProbabilityTitle: rootTitle,
@@ -1954,6 +2034,8 @@ try {
           'm0-18-victory.png',
           'm0-19-guide.png',
           'm0-20-update.png',
+          'm0-21-mobile.png',
+          'm0-22-mobile-daily.png',
         ],
       },
       null,

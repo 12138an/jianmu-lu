@@ -2788,6 +2788,900 @@ kbd {
 }
 
 /* ================================================================
+   手机竖屏布局（App WebView / 手机浏览器，宽度 ≤ 700 CSS px）
+   桌面版仍是 900×1600 设计稿；窄屏不再整体缩小，而是以真实 CSS 像素重排，
+   让字体、按钮和点击区域都有手机可读的尺寸。
+   ================================================================ */
+@media (max-width: 700px) {
+  #shell {
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    border: none;
+    box-shadow: none;
+  }
+
+  #ui {
+    top: 0;
+    left: 0;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    transform: none !important;
+  }
+
+  /* 顶部：头像 / 道行 / 称呼 / 资源 */
+  #ui .main-top {
+    left: 0;
+    top: 0;
+    width: auto;
+    height: 72px;
+    grid-template-columns: 46px minmax(0, 1fr) auto;
+    grid-template-rows: 32px 25px;
+    column-gap: 8px;
+    padding: 7px 10px 0;
+  }
+
+  #ui .main-top .hud-avatar {
+    width: 46px;
+    height: 46px;
+    font-size: 23px;
+    border-width: 2px;
+  }
+
+  #ui .main-top .hud-avatar::before {
+    width: 12px;
+    height: 7px;
+    top: -8px;
+    left: 16px;
+  }
+
+  #ui .main-top .hud-avatar::after {
+    width: 12px;
+    height: 7px;
+    top: -6px;
+    left: 24px;
+  }
+
+  #ui .main-top .hud-who {
+    align-self: center;
+    gap: 0;
+    padding-bottom: 0;
+  }
+
+  #ui .main-top .hero-line {
+    font-size: 17px;
+    letter-spacing: 0.6px;
+    line-height: 1.12;
+  }
+
+  #ui .main-top .hud-realm {
+    gap: 4px;
+    font-size: 9.5px;
+    letter-spacing: 0.1px;
+    line-height: 1.25;
+  }
+
+  #ui .main-top .hud-realm span {
+    padding: 0 4px;
+    font-size: 8.5px;
+    letter-spacing: 0.3px;
+  }
+
+  #ui .main-top .power-block {
+    align-self: center;
+    align-items: center;
+    padding-right: 0;
+  }
+
+  #ui .main-top .power-row {
+    gap: 3px;
+    padding: 3px 8px 4px 12px;
+  }
+
+  #ui .main-top .power-label {
+    font-size: 10px;
+    letter-spacing: 0.3px;
+  }
+
+  #ui .main-top .power-number {
+    font-size: 25px;
+  }
+
+  #ui .main-top .power-suffix {
+    font-size: 10px;
+  }
+
+  #ui .main-top .resource-row {
+    gap: 4px;
+    font-size: 12px;
+    height: 25px;
+  }
+
+  #ui .main-top .res-pill {
+    height: 22px;
+    padding: 1px 7px 1px 2px;
+    gap: 3px;
+    font-size: 12px;
+  }
+
+  #ui .main-top .res-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 11px;
+  }
+
+  #ui .main-top .res-pill--charges .res-cap {
+    font-size: 9px;
+  }
+
+  #ui .main-top .res-pill--charges .res-plus {
+    width: 14px;
+    height: 14px;
+    font-size: 10px;
+    margin-left: 0;
+  }
+
+  #ui .notice-bar {
+    top: 73px;
+    left: 8px;
+    right: 8px;
+    height: 30px;
+    gap: 6px;
+    border-radius: 5px;
+  }
+
+  #ui .notice-tag {
+    padding: 0 8px;
+    font-size: 13px;
+    letter-spacing: 1px;
+  }
+
+  #ui .notice-text {
+    font-size: 11.5px;
+    letter-spacing: 0.1px;
+  }
+
+  #ui .daily-bar .notice-count {
+    min-width: 34px;
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+
+  #ui .daily-bar .notice-arrow {
+    margin-right: 6px;
+    font-size: 19px;
+  }
+
+  #ui .hud-toast {
+    top: 108px;
+    max-width: calc(100vw - 24px);
+    padding: 7px 14px;
+    font-size: 14px;
+    letter-spacing: 0.3px;
+    white-space: normal;
+  }
+
+  #ui .update-pill {
+    top: 108px;
+    right: 10px;
+    height: 29px;
+    padding: 0 11px;
+    font-size: 12px;
+    letter-spacing: 0.3px;
+  }
+
+  /* 主舞台：沿用林的画面，只把文字 / 条 / 按钮放大为原生尺寸并放到树根附近 */
+  #ui .stage-overlay .realm-block {
+    top: calc(100vh - 506px);
+    top: calc(100dvh - 506px);
+  }
+
+  #ui .stage-overlay .root-title {
+    gap: 5px;
+  }
+
+  #ui .stage-overlay .root-title b {
+    font-size: 25px;
+    letter-spacing: 3px;
+  }
+
+  #ui .stage-overlay .root-meta {
+    gap: 4px;
+    margin-top: 2px;
+    font-size: 11px;
+    letter-spacing: 0.2px;
+  }
+
+  #ui .stage-overlay .realm-strip {
+    top: calc(100vh - 452px);
+    top: calc(100dvh - 452px);
+    left: 10px;
+    right: 10px;
+    height: 29px;
+    gap: 5px;
+    padding: 0 6px;
+  }
+
+  #ui .stage-overlay .realm-strip-label {
+    font-size: 10px;
+    letter-spacing: 0.5px;
+  }
+
+  #ui .stage-overlay .realm-name {
+    min-width: 29px;
+    font-size: 17px;
+    letter-spacing: 1px;
+  }
+
+  #ui .stage-overlay .cultivation-bar {
+    height: 7px;
+  }
+
+  #ui .stage-overlay .cultivation-count {
+    min-width: 59px;
+    font-size: 10.5px;
+  }
+
+  #ui .stage-overlay .breakthrough-btn {
+    min-width: 48px;
+    height: 24px;
+    padding: 0 7px;
+    font-size: 13px;
+    letter-spacing: 0.8px;
+  }
+
+  #ui .stage-overlay .progress-line {
+    top: calc(100vh - 418px);
+    top: calc(100dvh - 418px);
+    left: 10px;
+    right: 10px;
+    gap: 6px;
+  }
+
+  #ui .stage-overlay .ring-row {
+    height: 44px;
+    gap: 6px;
+    padding: 5px 7px;
+  }
+
+  #ui .stage-overlay .ring-label {
+    font-size: 15px;
+    letter-spacing: 1px;
+  }
+
+  #ui .stage-overlay .ring-pips {
+    gap: 4px;
+  }
+
+  #ui .stage-overlay .ring-pips i {
+    height: 12px;
+  }
+
+  #ui .stage-overlay .ring-count {
+    font-size: 10px;
+    line-height: 1.15;
+  }
+
+  #ui .stage-overlay .ring-count b {
+    font-size: 19px;
+  }
+
+  #ui .stage-overlay .ring-chance {
+    padding: 3px 4px;
+    font-size: 9px;
+  }
+
+  #ui .stage-overlay .root-action {
+    gap: 4px;
+  }
+
+  #ui .stage-overlay .root-cost {
+    gap: 1px;
+    font-size: 9px;
+  }
+
+  #ui .stage-overlay .root-cost b {
+    font-size: 15px;
+  }
+
+  #ui .stage-overlay .root-upgrade-btn {
+    min-width: 66px;
+    height: 44px;
+    padding: 0 8px;
+    font-size: 18px;
+    letter-spacing: 2px;
+  }
+
+  /* 四维和年轮技仍可在「属性」与根脉提示里查看，主屏先让位给大斧与树。 */
+  #ui .stage-overlay .attr-cards,
+  #ui .stage-overlay .root-skill {
+    display: none;
+  }
+
+  /* 十二器：保留全部 12 个可点器格，隐藏最近所得侧栏 */
+  #ui .equip-board {
+    top: auto;
+    bottom: 124px;
+    left: 8px;
+    right: 8px;
+    height: 232px;
+    padding: 6px 7px 7px;
+  }
+
+  #ui .equip-head {
+    height: 24px;
+    margin-bottom: 3px;
+    padding: 0 1px;
+    align-items: center;
+  }
+
+  #ui .equip-head .equip-title {
+    font-size: 17px;
+    letter-spacing: 2px;
+  }
+
+  #ui .equip-head .equip-hint {
+    display: none;
+  }
+
+  #ui .equip-head .stash-open-btn {
+    height: 22px;
+    padding: 0 7px;
+    gap: 2px;
+    font-size: 11px;
+  }
+
+  #ui .equip-layout {
+    display: block;
+    height: calc(100% - 27px);
+  }
+
+  #ui .equip-layout .gear-grid {
+    width: 100%;
+    height: 100%;
+    gap: 4px;
+  }
+
+  #ui .equip-layout .recent-card {
+    display: none;
+  }
+
+  #ui .equip-layout .gear-cell {
+    padding: 2px 2px 1px;
+    border-radius: 5px;
+  }
+
+  #ui .equip-layout .gear-glyph {
+    font-size: 27px !important;
+  }
+
+  #ui .equip-layout .gear-name {
+    margin-top: 0;
+    padding: 0 1px;
+    font-size: 10px;
+    letter-spacing: 0.1px;
+  }
+
+  #ui .equip-layout .gear-cell.filled .gear-name {
+    font-size: 12px;
+    letter-spacing: 0.4px;
+  }
+
+  #ui .equip-layout .gear-temper {
+    top: 2px;
+    right: 3px;
+    font-size: 10px;
+  }
+
+  #ui .equip-layout .gear-lock {
+    top: 2px;
+    left: 3px;
+    min-width: 14px;
+    padding: 0 2px;
+    font-size: 8px;
+  }
+
+  /* 底部提示 + 导航（手札 / 自动 / 音效 / 大斧 / 祟试 / 属性） */
+  #ui .bottom-meta {
+    top: auto;
+    bottom: 94px;
+    left: 10px;
+    right: 10px;
+    height: 24px;
+  }
+
+  #ui .bottom-meta .control-hint {
+    font-size: 11px;
+    letter-spacing: 0.1px;
+  }
+
+  #ui .bottom-meta .guide-link {
+    height: 22px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  #ui .bottom-meta .debug-link {
+    display: none;
+  }
+
+  #ui .bottom-nav {
+    height: 90px;
+    gap: 6px;
+    padding: 8px 9px 4px;
+  }
+
+  #ui .bottom-nav::before {
+    top: 18px;
+    left: 12px;
+    right: 12px;
+  }
+
+  #ui .bottom-nav .nav-btn {
+    height: 62px;
+    max-width: none;
+    gap: 2px;
+    margin-top: 0;
+    padding: 4px 1px;
+    border-radius: 9px;
+  }
+
+  #ui .bottom-nav .nav-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    font-size: 18px;
+  }
+
+  #ui .bottom-nav .nav-label {
+    font-size: 13px;
+    letter-spacing: 1px;
+  }
+
+  #ui .bottom-nav .quick-sub {
+    font-size: 9.5px;
+    letter-spacing: 0.1px;
+  }
+
+  #ui .bottom-nav .chop-btn {
+    flex: 0 0 84px;
+    width: 84px;
+    height: 84px;
+    margin: -17px 1px 0;
+    border-width: 2px;
+    transform: none;
+  }
+
+  #ui .bottom-nav .chop-btn:hover,
+  #ui .bottom-nav .chop-btn:active {
+    transform: none;
+  }
+
+  #ui .bottom-nav .chop-btn > b {
+    font-size: 16px;
+    letter-spacing: 1px;
+  }
+
+  #ui .bottom-nav .chop-hint {
+    margin-top: 1px;
+    font-size: 9.5px;
+    letter-spacing: 0.2px;
+  }
+
+  #ui .bottom-nav .chop-axe-glyph {
+    margin-top: -9px;
+    font-size: 38px;
+  }
+
+  #ui .bottom-nav .chop-rings {
+    inset: -10px;
+  }
+
+  /* 手札 / 设置类浮层：单列、可滚动、绝不横向溢出 */
+  #ui .guide-panel,
+  #ui .stash-panel,
+  #ui .charge-panel,
+  #ui .daily-panel,
+  #ui .character-panel,
+  #ui .trial-panel,
+  #ui .gear-detail,
+  #ui .drop-choice {
+    padding: 8px 6px;
+  }
+
+  #ui .guide-card,
+  #ui .stash-card,
+  #ui .character-card,
+  #ui .trial-card,
+  #ui .gear-detail-card,
+  #ui .drop-choice-sheet,
+  #ui .reveal-card,
+  #ui .breakthrough-content {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+    min-width: 0 !important;
+    overflow-y: auto;
+    border-radius: 16px;
+  }
+
+  #ui .guide-card,
+  #ui .stash-card,
+  #ui .character-card {
+    padding: 16px 14px;
+  }
+
+  #ui .charge-card,
+  #ui .daily-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+    padding: 18px 14px 16px;
+  }
+
+  #ui .guide-head,
+  #ui .stash-head {
+    gap: 9px;
+    padding-right: 34px;
+  }
+
+  #ui .guide-seal,
+  #ui .stash-seal {
+    width: 44px;
+    height: 44px;
+    font-size: 24px;
+    border-radius: 11px;
+  }
+
+  #ui .guide-title,
+  #ui .stash-title {
+    font-size: 26px;
+    letter-spacing: 2px;
+  }
+
+  #ui .guide-close,
+  #ui .stash-close {
+    top: 10px;
+    right: 10px;
+  }
+
+  #ui .guide-lead {
+    margin-top: 9px;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  #ui .guide-steps {
+    grid-template-columns: 1fr;
+    gap: 7px;
+    margin-top: 9px;
+  }
+
+  #ui .guide-step {
+    gap: 8px;
+    padding: 8px 9px;
+  }
+
+  #ui .guide-num {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+  }
+
+  #ui .guide-step h3 {
+    font-size: 16px;
+    margin-bottom: 2px;
+  }
+
+  #ui .guide-step p {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  #ui .guide-current {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin-top: 9px;
+    padding: 7px 9px;
+  }
+
+  #ui .guide-current b {
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  #ui .guide-foot {
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  #ui .guide-foot > span {
+    flex: 1 1 100%;
+    font-size: 10.5px;
+  }
+
+  #ui .guide-foot-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  #ui .guide-cta {
+    height: 34px;
+    padding: 0 16px;
+    font-size: 16px;
+  }
+
+  #ui .update-btn {
+    height: 32px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  #ui .stash-note {
+    margin-top: 8px;
+    font-size: 11.5px;
+  }
+
+  #ui .stash-section {
+    margin-top: 9px;
+  }
+
+  #ui .stash-section-head {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+
+  #ui .stash-section-head h3 {
+    font-size: 17px;
+  }
+
+  #ui .stash-section-head span {
+    font-size: 10.5px;
+  }
+
+  #ui .preset-list {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+
+  #ui .stash-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  #ui .stash-detail {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  #ui .stash-detail-text {
+    flex: 1 1 100%;
+    font-size: 12px;
+  }
+
+  #ui .stash-detail-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  #ui .character-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  #ui .character-title {
+    font-size: 27px;
+  }
+
+  #ui .character-columns {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    margin-top: 11px;
+  }
+
+  #ui .character-power {
+    margin-left: auto;
+  }
+
+  #ui .resonance-grid {
+    gap: 5px;
+  }
+
+  #ui .trial-card {
+    padding: 16px 12px 14px;
+  }
+
+  #ui .trial-close {
+    top: 8px;
+    right: 10px;
+  }
+
+  #ui .trial-arena {
+    grid-template-columns: minmax(0, 1fr) 42px minmax(0, 1fr);
+    gap: 4px;
+    margin-top: 8px;
+  }
+
+  #ui .trial-boons {
+    gap: 4px;
+  }
+
+  #ui .trial-boon-chip {
+    height: 21px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  #ui .trial-boon-overlay {
+    border-radius: 16px;
+  }
+
+  #ui .trial-boon-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 100%;
+    overflow-y: auto;
+    padding: 16px 12px 18px;
+  }
+
+  #ui .trial-boon-title {
+    font-size: 23px;
+    letter-spacing: 1px;
+  }
+
+  #ui .trial-boon-options {
+    grid-template-columns: 1fr;
+    gap: 7px;
+    margin-top: 12px;
+  }
+
+  #ui .trial-boon-option {
+    min-height: 0;
+    padding: 9px 10px;
+  }
+
+  #ui .trial-boon-glyph {
+    width: 40px;
+    height: 40px;
+    font-size: 22px;
+  }
+
+  #ui .drop-choice-sheet {
+    padding: 12px 12px 13px;
+  }
+
+  #ui .drop-choice-main {
+    grid-template-columns: 66px minmax(0, 1fr);
+    gap: 9px;
+  }
+
+  #ui .drop-choice-glyph {
+    width: 64px;
+    height: 64px;
+    font-size: 38px;
+  }
+
+  #ui .drop-choice-actions {
+    gap: 7px;
+  }
+
+  #ui .choice-btn {
+    min-height: 48px;
+    font-size: 18px;
+  }
+
+  #ui .gear-detail-card {
+    padding: 18px 14px;
+  }
+
+  #ui .gear-detail-head {
+    padding-right: 30px;
+  }
+
+  #ui .reveal {
+    padding: 10px 8px;
+  }
+
+  #ui .reveal-card {
+    padding: 24px 16px;
+  }
+
+  #ui .breakthrough-content {
+    padding: 20px 14px;
+  }
+
+  #ui .breakthrough-realm {
+    font-size: 48px;
+    letter-spacing: 6px;
+    text-indent: 6px;
+  }
+
+  #ui .breakthrough-title {
+    font-size: 22px;
+    letter-spacing: 2px;
+  }
+
+  #ui .breakthrough-reward {
+    font-size: 13px;
+  }
+
+  /* 日课：标题与进度占第一行，说明换到第二行，避免手机上被截成“今…” */
+  #ui .daily-task {
+    gap: 8px;
+    min-height: 68px;
+    padding: 8px 9px;
+  }
+
+  #ui .daily-glyph {
+    width: 38px;
+    height: 38px;
+    font-size: 23px;
+  }
+
+  #ui .daily-title {
+    font-size: 19px;
+  }
+
+  #ui .daily-topline {
+    flex-wrap: wrap;
+    gap: 1px 7px;
+  }
+
+  #ui .daily-desc {
+    flex: 1 1 100%;
+    order: 3;
+    font-size: 12px;
+    line-height: 1.35;
+    white-space: normal;
+  }
+
+  #ui .daily-count {
+    order: 2;
+    font-size: 13px;
+  }
+
+  #ui .daily-task .charge-act {
+    min-width: 62px;
+    height: 34px;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+
+  #ui .daily-intro {
+    font-size: 12px;
+  }
+
+  #ui .daily-reward {
+    font-size: 11px;
+    padding: 1px 5px;
+  }
+
+  /* 祟试：窄屏隐藏小字题词，保留完整名字 */
+  #ui .trial-sub {
+    display: none;
+  }
+
+  #ui .trial-name {
+    font-size: 18px;
+    letter-spacing: 0.5px;
+  }
+
+  #ui .trial-portrait {
+    width: 68px;
+    height: 68px;
+    font-size: 35px;
+  }
+
+  #ui .trial-name-row {
+    justify-content: center;
+  }
+}
+
+/* ================================================================
    寻道式竖屏主界面（900 × 1600）
    参考：主菜单位移中的“头像/妖力—仙树主舞台—境界与修为条—
    器格与侧栏—底部中央大斧头”的层叠节奏。所有元素、图标与角色

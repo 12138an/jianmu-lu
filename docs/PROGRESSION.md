@@ -1,6 +1,6 @@
 # 《建木录》成长与节奏设计
 
-> 状态：v0.17 / 应用版 v0.3.0（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + Android WebView 应用 / GitHub Pages / 检查更新 + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
+> 状态：v0.18 / 应用版 v0.3.0（M0 可玩版 + 寻道式竖屏主界面与掉落选择 + 随机掉率与桃露次数 + 每日修行日课与砍树出手感 + 境界与渡劫首版 + 器纹流派/祟途三签/一键连砍/藏器匣与三套换装预设 + 十层镇祟塔终章镇祟王 + 基础版打磨（修行手札 / 上下文提示） + Android WebView 应用 / GitHub Pages / 检查更新 + 根脉与年轮技 + 十二器器纹/淬炼/洗炼/重铸/护纹/共鸣 + 角色属性 + 详细属性面板 + 九层祟试自动战斗）
 > 目标：让玩家在“叩木 → 得物 → 变强 → 解锁新东西 → 再叩木”的循环里，持续感到自己在成长；节奏循序渐进，不靠付费、打卡或数值墙拖时间。
 > 适用范围：单人桌面游戏。无联网、无账号、无内购、无广告、无 PVP。
 > 长期产品蓝本：《寻道大千》。后续界面布局、信息层级、属性结构与成长玩法的完善默认以它为参照，不用再次提醒；只借鉴结构与节奏，数值、命名、素材与视觉仍原创。
@@ -455,6 +455,14 @@
 - 发布工具：`github-login.cmd`/`scripts/github-login.ps1`（用户一次性粘贴 classic PAT，本地隐藏输入保存 `.tools/github-token.txt`，不入库；本次用户已登录 12138an）；`scripts/publish-github.ps1`（须用 `powershell.exe -ExecutionPolicy Bypass -File ...` 绕过本机 Restricted；ASCII-only；REST API 无 git：验证账号→建 public repo→**empty repo 先用 PUT contents/.gitkeep 播种 main（否则 /git/blobs 409）**→构建→逐文件基64 blobs/tree/commit/force update main→启用 Pages build_type workflow）。上传 67 文件约18.6MB；已包含 README/docs/android/publish 工具。以后流程：改代码 → tsc/build/smoke → 运行 publish 脚本 → Pages 自动部署 → 手机更新。
 - 局限与提示：第一次仍需把 APK 传到手机安装（可在手机打开 GitHub Release asset URL 或由电脑传文件）；Android 安装未知来源需用户允许。APK 是 debug 签名（Actions runner 自动签），未在实体手机上运行过，目前只有 GitHub Actions 构建成功 + zip 完整性检查；如手机安装/运行有错误需据实排查。网页端仍是原 5173 实时版，不随 Pages 离线。手机连 GitHub Pages 使用互联网，不再需要与电脑同 Wi-Fi。
 
+
+### 4.18 手机竖屏响应式重排（v0.3.0，实机反馈后）
+
+- 背景：APK 实机可用，但旧版把 900×1600 整体缩到手机宽导致字小、上下黑边；新增 `@media (max-width:700px)` 专用布局，桌面端保持原样。
+- `#shell`/`#ui` 100vw×100dvh、`transform:none!important` 覆盖 fitUi；main-top/notice/stage overlay/equip-board/bottom-meta/bottom-nav 全部以 CSS 像素重排（详见 README「手机竖屏布局」与 AGENTS 实现条）。根脉/境界/年轮的 top 用 `calc(100dvh - 506/452/418px)` 锚定在 equip-board 上方，360×800 / 360×740 也不重叠；隐藏手机主屏 attr-cards/root-skill/recent-card/debug-btn；保留 12 器格、手札、全部导航与触摸大斧。
+- 所有模态卡全宽、可滚动、单列化（手札四步、预设、属性栏、三签、日课说明换行、祟试敌名、渡劫卡等），人工逐张 390×844 截图审核 + 360×800/740 主屏截图；没有横向溢出。
+- 自动验收新增手机 context（390×844 isMobile+hasTouch）：transform none、铺满、scrollWidth≤390、coachFont≥10.5、12器格、blocks ordered、tap 大斧 chops+1、日课卡不溢出且 desc 完整、×关闭、无 pageerror；截图 `m0-21-mobile.png`、`m0-22-mobile-daily.png`；summary mobileTest。全量 dev smoke 已通过。
+
 ---
 
 ## 5. 中后期系统设计
@@ -597,6 +605,7 @@
 - [x] 基础版打磨：首次 `#guide-panel` 修行手札（四步+动态建议），`localStorage jianmu-guide-seen-v1` 已读；底部 `#guide-btn` 重开、Space 不砍树；`#coach-tip` 随空白新档/未穿遗物/未领日课/可渡劫/桃露不足/藏器有旧器切换。验收主首 `guideAutoOpened=true`、4步、建议含先点大斧、CTA 写已读；日课/境界/藏器分别断言提示文案；截图 `m0-19-guide.png`。
 - [x] 基础版打磨·键盘与动效：Space 守卫覆盖全部面板/演出且不劫持聚焦交互控件；关闭浮层统一 `releaseFocus()` 释放焦点（否则 Esc 关闭后空格会重开入口按钮）；`:focus-visible` 金边、触控 `touch-action: manipulation`；`prefers-reduced-motion` 下 CSS 去除手札/藏器/渡劫/三签入场动画与流光呼吸闪白，ChopScene 跳过斧光与闪屏震屏；验收 character-panel 打开 Space 不砍、Esc 后顺序正常，reduced-motion 中 `.guide-panel` animationName==='none'。尚待：真实新档完整试玩调数值、小屏字号适配。
 - [x] Android 应用与检查更新 v0.3.0：WebView 原生壳加载 https://12138an.github.io/jianmu-lu/，离线回退；version.json 构建指纹 + 手札「检查更新」+ 自动检查/金色更新胶囊 `?v=<build>` 重载；GitHub Actions 自动部署 Pages 与构建 APK artifact；Release v0.3.0 APK 已上传；实站验证 200/版本/更新 toast/无报错。
+- [x] 手机竖屏响应式：≤700px 不再整体缩放，100dvh 铺满 + CSS 原生字号重排；主屏/手札/日课/属性/桃露/藏器/掉宝/器格/祟试/三签/渡劫在 390×844 通过截图检查；360×800/740 无重叠。smoke 新增 mobileTest（transform none、scrollWidth 390、coachFont11、12器格ordered tap chop +1、日课不截断），截图 m0-21-mobile.png/m0-22-mobile-daily.png。
 - [x] 12 个部位与 9 档品质都能出现（调试面板可强制高品质方便验证）。
 - [x] 换装、分解灵髓、道行滚动正确；刷新后进度保留（本地存档）。
 - [x] 顶部栏清楚显示道行、桃露余量、灵髓、已叩、已得；树根处显示年轮/掉率、根脉阶位与下一阶解锁；主界面下方显示十二器与最近所得。

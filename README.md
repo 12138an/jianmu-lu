@@ -53,6 +53,14 @@
 - 发布工具：`github-login.cmd`（`scripts/github-login.ps1`）只做一次 GitHub Classic PAT 登录（scope `repo` + `workflow`），token 仅保存在 git-ignored 的 `.tools/github-token.txt`，不写入游戏和仓库；`scripts/publish-github.ps1` 只用 GitHub REST API（无需 git CLI）：验证账号 → 检查/创建 public 仓库 → 构建 → Git Data API 上传源文件 → 更新 main → 启用 Pages（GitHub Actions source）。以后每次改完网页，只要运行发布脚本或推 main；网页与 APK 的构建由 Actions 自动完成，已在手机上的应用下次检查更新即可。
 - 自动验收更新流程：打开手札点 `#update-btn` → 当前 `version.json` 同 build → `#hud-toast` 含「已是最新版本」、无更新胶囊；用 Playwright 路由把 `version.json` 换成 `{version:'9.9.9', build:'smoke-update-build'}` → 再点检查 → 页面导航到 `?v=smoke-update-build` → 重新启动后自动检查出现 `#update-pill`「发现新版本 9.9.9 · 点此更新」→ 截图 `m0-20-update.png` → 去掉路由重载回最新构建胶囊隐藏。summary `updateTest {currentVersion:'0.3.0', latestToast:true, remoteManifestVersion:'9.9.9', reloadedToLatest:true}`。
 
+### 手机竖屏布局（宽度 ≤ 700 CSS px）
+
+- 桌面版仍按 900×1600 设计稿等比缩放（smoke 900×1600 全部断言不变）。窄屏不再把整张 900 设计稿缩成 390px 小字图，而是 **以真实 CSS 像素重排**：`@media (max-width:700px)` 下 `#shell` 100vw × 100dvh 铺满（`#ui` 的 `transform:none!important` 覆盖 JS fitUi 的缩放），没有上下黑边；所有字体 / 点击区回到手机可读尺寸（底部提示 11px、日课正文 12px、按钮 13–19px）。
+- 主界面重排：顶部头像 46px / 名字 17px / 道行 25px / 四枚资源胶囊 22px 高；修行条 30px 高；舞台的根脉名 25px、境界条 29px 高、年轮条 44px 高、养根按钮 66×44；`attr-cards` 与 `root-skill` 在手机主屏隐藏（详情仍在「属性」面板与根脉 title），让位给树与小妖。三个舞台浮层使用 `calc(100dvh - 506px / 452px / 418px)` 锚定在十二器上方，短屏（360×800 与 360×740 实测）与十二器 / 底部提示 / 底部导航均 **无重叠**。
+- 十二器板固定 `bottom:124px`、高 232px、4×3 器格保留全部 12 格（字形 27px、名字 12px），隐藏右侧「最近所得」侧栏；藏器匣按钮在板右上角。底部导航 90px 高：自动 / 音效 / 大斧 / 祟试 / 属性，图标 30px、标签 13px、大斧 84×84；底部提示条 11px 并在手机隐藏「调试 F1」入口（手札保留）。
+- 浮层全部改为单列可滚动且绝不横向溢出：手札四步单列、藏器预设单列 / 藏器两列、属性面板两栏字段改单列、日课说明放到标题下一行不再被截断（「挥斧」不再显示「挥…」）、祟试隐藏小字题词保住完整敌名、三签三张改单列、掉宝对比面板贴底卡片、渡劫 / 破境卡 `min-width:0`、器格详情 / 桃露面板全宽可滚。CSS 末尾新增 `手机竖屏布局（App WebView / 手机浏览器，宽度 ≤ 700 CSS px）` 大段，所有覆盖带 `#ui` 前缀。
+- 自动验收：smoke 新增 390×844 `isMobile + hasTouch` context：手札自动弹出后可点 → `#ui` transform 计算为 `none`、`#shell` 铺满 390×844、`document.scrollWidth<=390`、提示字号≥10.5、12 个器格仍在；根脉→境界→年轮→十二器→底部提示→底部导航的 `getBoundingClientRect` 依次不重叠；触摸点 `#chop-btn` 后 chops +1；点 `#daily-btn` 后日课卡片 right≤390 / scrollWidth≤clientWidth、`.daily-desc` 不溢出 → 截图 `m0-21-mobile.png`（主屏）、`m0-22-mobile-daily.png`（日课）→ 点 × 关闭；手机 context 无 pageerror。另人工截图审过手机手札、属性、桃露、藏器匣、掉宝对比、器格详情、祟试、三签、渡劫，均在 390×844 视口内（360×800 / 360×740 主屏也验过无重叠）。summary 新增 `mobileTest {viewport:'390x844', uiTransform:'none', shell:[390,844], scrollWidth:390, coachFont:11, blocksOrdered:true, gearCells:12}`。
+
 也可以手动在 `D:\work\建木录` 下执行：
 
 ```bash
@@ -140,6 +148,10 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 ![首次打开自动弹出的修行手札：四步路线与针对空白新档的「现在可以做什么」](docs/screenshots/m0-19-guide.png)
 
 ![应用内检查更新：远端构建更新时出现金色更新胶囊，点击即带版本参数重载最新版](docs/screenshots/m0-20-update.png)
+
+![手机竖屏主界面（390×844）：铺满全屏、可读字号与 4×3 器格，底部大斧与导航不再缩成小人国](docs/screenshots/m0-21-mobile.png)
+
+![手机日课面板（390×844）：单列可滚动，说明换行完整显示](docs/screenshots/m0-22-mobile-daily.png)
 
 > 以上截图由自动验收脚本截取；画面里的高额道行与灵髓是测试注入值，用来看 UI、树形、器纹与数值，不是正常开局。旧版横屏总览图 `m0-07-root-stages.jpg` 已随改版删除。
 
