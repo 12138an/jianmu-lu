@@ -7979,3 +7979,510 @@ textarea:focus-visible,
     font-size: 10.5px;
   }
 }
+
+/* ================================================================
+   境界法相：三条进化道途（青木 / 赤霄 / 玄月）与法相进化面板
+   ================================================================ */
+.bottom-meta .evolution-link {
+  position: relative;
+}
+
+.main-top .hud-avatar.evo-verdant:not(.is-zhensu):not(.is-journeyman) {
+  border-color: #d5f1bd;
+  background: radial-gradient(circle at 35% 28%, #60a77e, #245441 56%, #0c231c 100%);
+  color: #f8ffd9;
+  box-shadow: 0 0 0 4px rgba(5, 20, 18, 0.85), 0 0 0 6px rgba(143, 223, 158, 0.38), 0 0 24px rgba(143, 223, 158, 0.34), 0 6px 18px rgba(0, 0, 0, 0.48);
+}
+
+.main-top .hud-avatar.evo-crimson:not(.is-zhensu):not(.is-journeyman) {
+  border-color: #ffd9ab;
+  background: radial-gradient(circle at 35% 28%, #b9553a, #5b261d 56%, #220e0b 100%);
+  color: #fff0ca;
+  box-shadow: 0 0 0 4px rgba(5, 20, 18, 0.85), 0 0 0 6px rgba(255, 141, 98, 0.42), 0 0 26px rgba(255, 141, 98, 0.4), 0 6px 18px rgba(0, 0, 0, 0.48);
+}
+
+.main-top .hud-avatar.evo-lunar:not(.is-zhensu):not(.is-journeyman) {
+  border-color: #e0e9ff;
+  background: radial-gradient(circle at 35% 28%, #606fb8, #2b3465 56%, #0f1430 100%);
+  color: #f5f2d9;
+  box-shadow: 0 0 0 4px rgba(5, 20, 18, 0.85), 0 0 0 6px rgba(157, 187, 255, 0.4), 0 0 26px rgba(157, 187, 255, 0.4), 0 6px 18px rgba(0, 0, 0, 0.48);
+}
+
+.evolution-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 22px;
+  background: radial-gradient(circle at 50% 42%, rgba(26, 44, 34, 0.42), rgba(2, 10, 8, 0.86));
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  pointer-events: auto;
+}
+
+.evolution-card {
+  position: relative;
+  width: 870px;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 24px 26px 18px;
+  overflow-y: auto;
+  border: 1px solid rgba(212, 184, 112, 0.56);
+  border-top-color: rgba(247, 222, 160, 0.84);
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(57, 96, 93, 0.45), transparent 42%),
+    radial-gradient(circle at 90% 10%, rgba(112, 72, 45, 0.22), transparent 42%),
+    linear-gradient(180deg, #163b31 0%, #0a2822 42%, #071c18 100%);
+  box-shadow:
+    0 0 0 1px rgba(4, 18, 14, 0.85),
+    0 24px 70px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 246, 210, 0.08);
+  color: #ead8ad;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(200, 158, 88, 0.6) transparent;
+  animation: guideIn 0.2s ease-out;
+}
+
+.evolution-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgba(232, 196, 124, 0.48);
+  border-radius: 50%;
+  background: rgba(6, 25, 21, 0.7);
+  color: #f2dcad;
+  font: inherit;
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.evolution-close:hover {
+  border-color: rgba(255, 231, 166, 0.84);
+  color: #fff2ca;
+}
+
+.evolution-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-right: 46px;
+}
+
+.evolution-seal {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  border: 2px solid rgba(255, 236, 181, 0.8);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #a9d680 0%, #4d9a78 55%, #245c4a 100%);
+  color: #fff6d0;
+  font-family: var(--font-display);
+  font-size: 33px;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.42);
+  box-shadow: 0 0 0 4px rgba(143, 223, 158, 0.12), 0 4px 15px rgba(0, 0, 0, 0.38), inset 0 2px 0 rgba(255, 251, 222, 0.4);
+}
+
+.evolution-kicker {
+  margin-bottom: 2px;
+  color: #c5ac77;
+  font-family: var(--font-display);
+  font-size: 16px;
+  letter-spacing: 2px;
+}
+
+.evolution-title {
+  margin: 0;
+  color: #ffe6aa;
+  font-family: var(--font-display);
+  font-size: 38px;
+  font-weight: 600;
+  letter-spacing: 4px;
+  line-height: 1.15;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.5), 0 0 20px rgba(239, 195, 99, 0.22);
+}
+
+.evolution-lead {
+  margin: 12px 0 0;
+  color: #cbb88f;
+  font-size: 15px;
+  line-height: 1.55;
+  letter-spacing: 0.2px;
+}
+
+.evolution-current {
+  margin-top: 11px;
+  padding: 9px 11px;
+  border: 1px solid rgba(226, 180, 90, 0.24);
+  border-radius: 8px;
+  background: rgba(5, 20, 16, 0.48);
+  color: #f1dba7;
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.4px;
+  line-height: 1.45;
+}
+
+.evolution-paths {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.evolution-path {
+  --evo: #8fdf9e;
+  --evo-accent: #ffe0a0;
+  --evo-deep: #2e6a54;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 12px 12px 11px;
+  border: 1px solid color-mix(in srgb, var(--evo) 36%, rgba(226, 180, 90, 0.26));
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at 20% 0%, color-mix(in srgb, var(--evo) 16%, transparent), transparent 55%),
+    linear-gradient(180deg, rgba(17, 47, 40, 0.74), rgba(5, 22, 19, 0.8));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 22px rgba(0, 0, 0, 0.2);
+}
+
+.evolution-path.is-current {
+  border-color: var(--evo-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--evo-accent) 42%, transparent), 0 0 28px color-mix(in srgb, var(--evo) 20%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.evolution-path.is-locked {
+  opacity: 0.82;
+}
+
+.evolution-path-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.evolution-path-seal {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border: 1.5px solid var(--evo-accent);
+  border-radius: 11px;
+  background: radial-gradient(circle at 35% 28%, color-mix(in srgb, var(--evo) 68%, #fff), var(--evo-deep) 72%);
+  color: #fff6d3;
+  font-family: var(--font-display);
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+.evolution-path-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.evolution-path-name {
+  overflow: hidden;
+  color: var(--evo);
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  line-height: 1.15;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.evolution-path-title {
+  color: #c7b38c;
+  font-size: 11px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+.evolution-path-status {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid rgba(226, 180, 90, 0.22);
+  border-radius: 999px;
+  color: #ad9c7e;
+  font-size: 10px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.evolution-path.is-current .evolution-path-status {
+  border-color: var(--evo-accent);
+  background: var(--evo-accent);
+  color: #21180b;
+  font-weight: 600;
+}
+
+.evolution-path-tagline {
+  margin: 0;
+  color: #e4cda2;
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 0.6px;
+  line-height: 1.4;
+}
+
+.evolution-stage-line {
+  color: var(--evo-accent);
+  font-family: var(--font-display);
+  font-size: 17px;
+  letter-spacing: 1px;
+  line-height: 1.25;
+}
+
+.evolution-visual-line {
+  color: #cfbea0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.evolution-chain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.evolution-chain-step {
+  padding: 1px 4px;
+  border: 1px solid rgba(226, 180, 90, 0.16);
+  border-radius: 4px;
+  color: #8e8f7e;
+  font-size: 9.5px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.evolution-chain-step.is-lit {
+  border-color: color-mix(in srgb, var(--evo) 50%, transparent);
+  color: var(--evo);
+}
+
+.evolution-chain-step.is-current {
+  border-color: var(--evo-accent);
+  background: var(--evo-accent);
+  color: #20180c;
+  font-weight: 600;
+}
+
+.evolution-perks {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0 0 0 15px;
+  color: #bca987;
+  font-size: 11.5px;
+  line-height: 1.48;
+}
+
+.evolution-perks li::marker {
+  color: var(--evo);
+}
+
+.evolution-choose {
+  min-height: 35px;
+  margin-top: auto;
+  padding: 6px 9px;
+  border: 1px solid rgba(226, 180, 90, 0.25);
+  border-radius: 7px;
+  background: rgba(11, 34, 28, 0.7);
+  color: #9d8a67;
+  font-family: var(--font-display);
+  font-size: 16px;
+  letter-spacing: 1.5px;
+  line-height: 1.2;
+  cursor: default;
+}
+
+.evolution-choose:not(:disabled) {
+  border-color: var(--evo-accent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--evo) 86%, #fff 8%), color-mix(in srgb, var(--evo) 58%, #5a3e17));
+  color: #20170b;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 214, 0.42), 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.evolution-choose:not(:disabled):hover {
+  filter: brightness(1.08);
+}
+
+.evolution-choose.is-current:disabled {
+  opacity: 0.9;
+  border-color: var(--evo-accent);
+  color: var(--evo-accent);
+}
+
+.evolution-foot {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(226, 180, 90, 0.14);
+  color: #8e9375;
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+@media (max-width: 700px) {
+  #ui .evolution-link {
+    position: relative;
+  }
+
+  #ui .evolution-badge {
+    top: -8px;
+    right: -7px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    font-size: 10px;
+  }
+
+  #ui .evolution-panel {
+    padding: 8px 6px;
+  }
+
+  #ui .evolution-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+    padding: 16px 13px 14px;
+    border-radius: 16px;
+  }
+
+  #ui .evolution-close {
+    top: 9px;
+    right: 9px;
+    width: 34px;
+    height: 34px;
+    font-size: 23px;
+  }
+
+  #ui .evolution-head {
+    gap: 9px;
+    padding-right: 36px;
+  }
+
+  #ui .evolution-seal {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    font-size: 24px;
+  }
+
+  #ui .evolution-kicker {
+    font-size: 11px;
+    letter-spacing: 1px;
+  }
+
+  #ui .evolution-title {
+    font-size: 26px;
+    letter-spacing: 2px;
+  }
+
+  #ui .evolution-lead {
+    margin-top: 8px;
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+
+  #ui .evolution-current {
+    margin-top: 8px;
+    padding: 7px 8px;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+
+  #ui .evolution-paths {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    margin-top: 9px;
+  }
+
+  #ui .evolution-path {
+    gap: 5px;
+    padding: 10px 11px;
+  }
+
+  #ui .evolution-path-seal {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    font-size: 21px;
+  }
+
+  #ui .evolution-path-name {
+    font-size: 20px;
+  }
+
+  #ui .evolution-path-title {
+    font-size: 10px;
+  }
+
+  #ui .evolution-path-status {
+    font-size: 9.5px;
+  }
+
+  #ui .evolution-path-tagline {
+    font-size: 12px;
+  }
+
+  #ui .evolution-stage-line {
+    font-size: 15px;
+  }
+
+  #ui .evolution-visual-line {
+    font-size: 11px;
+  }
+
+  #ui .evolution-chain-step {
+    font-size: 9px;
+  }
+
+  #ui .evolution-perks {
+    gap: 2px;
+    font-size: 11px;
+  }
+
+  #ui .evolution-choose {
+    min-height: 35px;
+    font-size: 15px;
+  }
+
+  #ui .evolution-foot {
+    font-size: 10.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .evolution-card {
+    animation: none;
+  }
+}

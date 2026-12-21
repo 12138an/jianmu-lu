@@ -21,6 +21,10 @@ import {
   CHOP_CHARGE_INTERVAL_MS,
   DAILY_TASKS,
   DAILY_DEW_CHARGES,
+  EVOLUTION_CHOICE_REALM,
+  EVOLUTION_PATHS,
+  EVOLUTION_STAGE_NAMES,
+  EVOLUTION_SWITCH_COST,
   GEAR_PRESET_COUNT,
   GEAR_PRESET_NAMES,
   JOURNEY_GOALS,
@@ -48,6 +52,10 @@ import {
   effectiveItemStats,
   endlessCheckpointFloor,
   equipmentEffects,
+  evolutionBonusSummary,
+  evolutionPathById,
+  evolutionPerStageBonusSummary,
+  evolutionStageForRealm,
   formatRatePercent,
   isDailyTaskClaimed,
   isJourneyAllClaimed,
@@ -72,6 +80,7 @@ import {
   realmStatBonus,
   runeSummary,
   temperCost,
+  trialBoonById,
   totalPower,
   totalCritChance,
   unlockedRingSkills,
@@ -247,6 +256,11 @@ export class Hud {
   private readonly journeyTotal2El: HTMLElement;
   private readonly journeyClaimedEl: HTMLElement;
   private readonly journeyProgressFillEl: HTMLElement;
+  private readonly evolutionBtnEl: HTMLButtonElement;
+  private readonly evolutionBadgeEl: HTMLElement;
+  private readonly evolutionPanelEl: HTMLElement;
+  private readonly evolutionPathsEl: HTMLElement;
+  private readonly evolutionCurrentEl: HTMLElement;
 
   private shownPower = 0;
   private powerRaf = 0;
@@ -305,6 +319,11 @@ export class Hud {
     this.journeyTotal2El = byId('journey-total-2');
     this.journeyClaimedEl = byId('journey-claimed');
     this.journeyProgressFillEl = byId('journey-progress-fill');
+    this.evolutionBtnEl = byId<HTMLButtonElement>('evolution-btn');
+    this.evolutionBadgeEl = byId('evolution-badge');
+    this.evolutionPanelEl = byId('evolution-panel');
+    this.evolutionPathsEl = byId('evolution-paths');
+    this.evolutionCurrentEl = byId('evolution-current');
     this.realmStripEl = byId('realm-strip');
     this.realmNameEl = byId('realm-name');
     this.cultivationBarEl = this.realmStripEl.querySelector<HTMLElement>('.cultivation-bar') ?? this.realmStripEl;
@@ -487,6 +506,22 @@ export class Hud {
       if (!Number.isInteger(goalIndex)) return;
       audio.unlock();
       bus.emit(EVENTS.uiClaimJourneyGoal, goalIndex);
+    });
+    this.evolutionBtnEl.addEventListener('click', () => {
+      audio.unlock();
+      this.tap();
+      this.openEvolutionPanel();
+    });
+    byId('evolution-close').addEventListener('click', () => this.closeEvolutionPanel());
+    this.evolutionPanelEl.addEventListener('click', (event) => {
+      if (event.target === this.evolutionPanelEl) this.closeEvolutionPanel();
+    });
+    this.evolutionPathsEl.addEventListener('click', (event) => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>('button.evolution-choose');
+      if (!button || button.disabled || !button.dataset.path) return;
+      audio.unlock();
+      bus.emit(EVENTS.uiChooseEvolution, button.dataset.path);
     });
     this.chargeBtnEl.addEventListener('click', () => {
       audio.unlock();
@@ -678,6 +713,7 @@ export class Hud {
       this.closeGearDetail();
       this.closeCharacterPanel();
       this.closeJourneyPanel();
+      this.closeEvolutionPanel();
       bus.emit(EVENTS.uiStartTrial);
     });
     byId('trial-close').addEventListener('click', () => this.closeTrialPanel());
@@ -760,6 +796,11 @@ export class Hud {
     if (!this.guidePanelEl.hidden) {
       if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
       if (event.key === 'Escape') this.closeGuidePanel();
+      return;
+    }
+    if (!this.evolutionPanelEl.hidden) {
+      if (event.key === 'Escape' || event.key === 'F1') event.preventDefault();
+      if (event.key === 'Escape') this.closeEvolutionPanel();
       return;
     }
     if (!this.journeyPanelEl.hidden) {
@@ -864,6 +905,7 @@ export class Hud {
     this.closeStashPanel();
     this.closeGuidePanel();
     this.closeJourneyPanel();
+    this.closeEvolutionPanel();
     this.renderChargePanel();
     this.chargePanelEl.hidden = false;
   }
@@ -922,6 +964,7 @@ export class Hud {
     this.closeStashPanel();
     this.closeGuidePanel();
     this.closeJourneyPanel();
+    this.closeEvolutionPanel();
     this.renderDailyPanel();
     this.dailyPanelEl.hidden = false;
   }
@@ -949,6 +992,7 @@ export class Hud {
     this.closeDailyPanel();
     this.closeStashPanel();
     this.closeJourneyPanel();
+    this.closeEvolutionPanel();
     this.renderGuideAdvice(this.currentState);
     this.guidePanelEl.hidden = false;
   }
@@ -972,6 +1016,7 @@ export class Hud {
     this.closeDailyPanel();
     this.closeStashPanel();
     this.closeGuidePanel();
+    this.closeEvolutionPanel();
     this.renderJourneyPanel();
     this.journeyPanelEl.hidden = false;
   }
@@ -980,6 +1025,143 @@ export class Hud {
     if (this.journeyPanelEl.hidden) return;
     this.journeyPanelEl.hidden = true;
     this.releaseFocus();
+  }
+
+  private openEvolutionPanel(): void {
+    if (this.revealOpen || !this.trialPanelEl.hidden) return;
+    this.closeGearDetail();
+    this.closeCharacterPanel();
+    this.closeChargePanel();
+    this.closeDailyPanel();
+    this.closeStashPanel();
+    this.closeGuidePanel();
+    this.closeJourneyPanel();
+    this.renderEvolutionPanel();
+    this.evolutionPanelEl.hidden = false;
+  }
+
+  private closeEvolutionPanel(): void {
+    if (this.evolutionPanelEl.hidden) return;
+    this.evolutionPanelEl.hidden = true;
+    this.releaseFocus();
+  }
+
+  private updateEvolutionButton(state: GameState): void {
+    const stage = evolutionStageForRealm(state.realmLevel);
+    const needChoice = stage >= 1 && state.evolutionPath === null;
+    this.evolutionBadgeEl.hidden = !needChoice;
+    this.evolutionBadgeEl.textContent = needChoice ? '!' : '';
+    this.evolutionBtnEl.classList.toggle('has-ready', needChoice);
+    const pathDef = state.evolutionPath ? evolutionPathById(state.evolutionPath) : undefined;
+    if (pathDef && stage > 0) {
+      this.evolutionBtnEl.title = `境界法相 · ${pathDef.name} · ${pathDef.stageTitles[Math.max(0, stage - 1)]}（${stage}阶）`;
+    } else if (stage >= 1) {
+      this.evolutionBtnEl.title = '境界法相 · 已至结丹，可免费择定道途';
+    } else {
+      this.evolutionBtnEl.title = '境界法相 · 结成金丹后解锁';
+    }
+  }
+
+  private renderEvolutionPanel(state: GameState | null = this.currentState): void {
+    if (!state) return;
+    const stage = evolutionStageForRealm(state.realmLevel);
+    const currentPath = state.evolutionPath ? evolutionPathById(state.evolutionPath) ?? null : null;
+    const realmName = REALMS[Math.min(REALMS.length - 1, Math.max(0, state.realmLevel))]?.name ?? '';
+    if (stage < 1) {
+      this.evolutionCurrentEl.textContent = `当前境界「${realmName}」 · 结成金丹后开启法相进化；择定道途后随境界自动成长。`;
+    } else if (currentPath) {
+      this.evolutionCurrentEl.textContent = `当前道途：${currentPath.name} · ${currentPath.stageTitles[Math.max(0, stage - 1)]}（${EVOLUTION_STAGE_NAMES[Math.min(EVOLUTION_STAGE_NAMES.length - 1, stage)]} ${stage}/4） · 随境界自动觉醒；转修需灵髓 ${EVOLUTION_SWITCH_COST}。`;
+    } else {
+      this.evolutionCurrentEl.textContent = `当前境界「${realmName}」 · 尚未择定道途；首次择道免费，择定后随境界自动成长。`;
+    }
+    this.evolutionPathsEl.replaceChildren();
+    for (const def of EVOLUTION_PATHS) {
+      const isCurrent = currentPath?.id === def.id;
+      const locked = stage < 1;
+      const switching = state.evolutionPath !== null && !isCurrent;
+      const canAfford = state.essence >= EVOLUTION_SWITCH_COST;
+      const boonName = trialBoonById(def.boonId)?.name ?? '吉签';
+      const shownStage = Math.max(1, stage);
+      const card = document.createElement('section');
+      card.className = `evolution-path${isCurrent ? ' is-current' : ''}${locked ? ' is-locked' : ''}`;
+      card.dataset.path = def.id;
+      card.style.setProperty('--evo', def.color);
+      card.style.setProperty('--evo-accent', def.accent);
+      card.style.setProperty('--evo-deep', def.deep);
+
+      const head = document.createElement('div');
+      head.className = 'evolution-path-head';
+      const seal = document.createElement('span');
+      seal.className = 'evolution-path-seal';
+      seal.textContent = def.glyph;
+      seal.setAttribute('aria-hidden', 'true');
+      const heading = document.createElement('div');
+      heading.className = 'evolution-path-heading';
+      const name = document.createElement('b');
+      name.className = 'evolution-path-name';
+      name.textContent = def.name;
+      const title = document.createElement('span');
+      title.className = 'evolution-path-title';
+      title.textContent = def.title;
+      heading.append(name, title);
+      const status = document.createElement('span');
+      status.className = 'evolution-path-status';
+      status.textContent = isCurrent ? '当前道途' : locked ? '结丹解锁' : '可选';
+      head.append(seal, heading, status);
+
+      const tagline = document.createElement('p');
+      tagline.className = 'evolution-path-tagline';
+      tagline.textContent = def.tagline;
+      const stageLine = document.createElement('div');
+      stageLine.className = 'evolution-stage-line';
+      stageLine.textContent = locked
+        ? `初相 · ${def.stageTitles[0]}（结丹境解锁）`
+        : `第 ${stage} 阶 · ${def.stageTitles[Math.min(3, stage - 1)]}`;
+      const visualLine = document.createElement('div');
+      visualLine.className = 'evolution-visual-line';
+      visualLine.textContent = `法相形象：${def.visuals[Math.min(3, shownStage - 1)]}`;
+
+      const chain = document.createElement('div');
+      chain.className = 'evolution-chain';
+      for (let index = 0; index < def.stageTitles.length; index += 1) {
+        const step = document.createElement('span');
+        step.className = `evolution-chain-step${index < stage ? ' is-lit' : ''}${isCurrent && index === stage - 1 ? ' is-current' : ''}`;
+        step.textContent = `${index + 1}·${def.stageTitles[index]}`;
+        chain.append(step);
+      }
+
+      const perks = document.createElement('ul');
+      perks.className = 'evolution-perks';
+      const addPerk = (text: string): void => {
+        const item = document.createElement('li');
+        item.textContent = text;
+        perks.append(item);
+      };
+      addPerk(`每阶被动：${evolutionPerStageBonusSummary(def.id)}`);
+      if (stage >= 1) addPerk(`当前已获：${evolutionBonusSummary(def.id, stage)}`);
+      addPerk(`祟试开局吉签：${boonName} × ${stage >= 1 ? stage : 0}（每阶 +1，同名叠加）`);
+      addPerk('形象随阶段进化：' + def.visuals.join(' → '));
+
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `evolution-choose${isCurrent ? ' is-current' : ''}`;
+      button.dataset.path = def.id;
+      if (locked) {
+        button.disabled = true;
+        button.textContent = '结丹境可选';
+      } else if (isCurrent) {
+        button.disabled = true;
+        button.textContent = '当前道途';
+      } else if (!switching) {
+        button.textContent = '择此道途';
+      } else {
+        button.disabled = !canAfford;
+        button.textContent = `转修 · 灵髓 ${EVOLUTION_SWITCH_COST}`;
+        if (!canAfford) button.title = `灵髓不足，需要 ${EVOLUTION_SWITCH_COST}`;
+      }
+      card.append(head, tagline, stageLine, visualLine, chain, perks, button);
+      this.evolutionPathsEl.append(card);
+    }
   }
 
   private updateJourneyButton(state: GameState): void {
@@ -1153,6 +1335,7 @@ export class Hud {
     this.closeStashPanel();
     this.closeGuidePanel();
     this.closeJourneyPanel();
+    this.closeEvolutionPanel();
     this.renderStashPanel();
     this.stashPanelEl.hidden = false;
   }
@@ -1356,6 +1539,7 @@ export class Hud {
     this.closeStashPanel();
     this.closeGuidePanel();
     this.closeJourneyPanel();
+    this.closeEvolutionPanel();
     this.dropChoiceEl.style.setProperty('--q', quality.color);
     this.dropChoiceEl.classList.toggle('is-rare', quality.reveal);
     this.dropChoiceQualityEl.textContent = `${quality.name}品`;
@@ -1527,6 +1711,12 @@ export class Hud {
     const rewards: string[] = [];
     if (payload.rewardEssence > 0) rewards.push(`灵髓 +${payload.rewardEssence}`);
     if (payload.rewardCharges > 0) rewards.push(`桃露 +${payload.rewardCharges}`);
+    const previousStage = evolutionStageForRealm(payload.previousRealm);
+    const breakthroughStage = evolutionStageForRealm(payload.realmLevel);
+    const evolutionDef = payload.state.evolutionPath ? evolutionPathById(payload.state.evolutionPath) : undefined;
+    if (evolutionDef && breakthroughStage > previousStage) rewards.push(`法相 · ${evolutionDef.stageTitles[Math.max(0, breakthroughStage - 1)]}`);
+    const shouldChooseEvolution = payload.previousRealm < EVOLUTION_CHOICE_REALM && payload.realmLevel >= EVOLUTION_CHOICE_REALM && !payload.state.evolutionPath;
+    if (shouldChooseEvolution) rewards.push('可择定法相道途');
     this.breakthroughRewardEl.textContent = `境界突破 · 四维与道行提升${rewards.length > 0 ? ` · ${rewards.join(' · ')}` : ''}`;
     window.clearTimeout(this.breakthroughTimer);
     this.breakthroughOverlayEl.hidden = false;
@@ -1535,6 +1725,9 @@ export class Hud {
     this.breakthroughOverlayEl.style.animation = '';
     this.breakthroughTimer = window.setTimeout(() => {
       this.breakthroughOverlayEl.hidden = true;
+      if (shouldChooseEvolution && this.currentState?.evolutionPath === null && !this.revealOpen && this.trialPanelEl.hidden) {
+        this.openEvolutionPanel();
+      }
     }, 1880);
   };
 
@@ -1555,6 +1748,7 @@ export class Hud {
     this.closeStashPanel();
     this.closeGuidePanel();
     this.closeJourneyPanel();
+    this.closeEvolutionPanel();
     this.selectedSlot = slotId;
     this.gearDetailEl.hidden = false;
     this.renderGearDetail();
@@ -1572,6 +1766,7 @@ export class Hud {
     this.closeStashPanel();
     this.closeGuidePanel();
     this.closeJourneyPanel();
+    this.closeEvolutionPanel();
     this.characterPanelEl.hidden = false;
   }
 
@@ -2050,6 +2245,7 @@ export class Hud {
       this.closeStashPanel();
       this.closeGuidePanel();
       this.closeJourneyPanel();
+      this.closeEvolutionPanel();
       this.hudToastEl.hidden = true;
       window.clearTimeout(this.breakthroughTimer);
       this.breakthroughOverlayEl.hidden = true;
@@ -2087,7 +2283,9 @@ export class Hud {
     if (!this.chargePanelEl.hidden) this.renderChargePanel();
     this.updateDailyBar(state);
     this.updateJourneyButton(state);
+    this.updateEvolutionButton(state);
     if (!this.journeyPanelEl.hidden) this.renderJourneyPanel(state);
+    if (!this.evolutionPanelEl.hidden) this.renderEvolutionPanel(state);
     this.renderRealm(state);
     this.updateCoachTip(state);
     if (!this.guidePanelEl.hidden) this.renderGuideAdvice(state);
@@ -2115,8 +2313,27 @@ export class Hud {
     this.honorTitleEl.textContent = allJourneyClaimed ? '建木行者' : allTrialCleared ? '镇祟真人' : '寻道';
     this.honorTitleEl.classList.toggle('is-honor', allTrialCleared || allJourneyClaimed);
     this.honorTitleEl.classList.toggle('is-journey-honor', allJourneyClaimed);
-    document.querySelector('.hud-avatar')?.classList.toggle('is-zhensu', allTrialCleared);
-    document.querySelector('.hud-avatar')?.classList.toggle('is-journeyman', allJourneyClaimed);
+    const hudAvatar = document.querySelector<HTMLElement>('.hud-avatar');
+    if (hudAvatar) {
+      hudAvatar.classList.toggle('is-zhensu', allTrialCleared);
+      hudAvatar.classList.toggle('is-journeyman', allJourneyClaimed);
+      const evoStage = evolutionStageForRealm(state.realmLevel);
+      const evoPath = state.evolutionPath && evoStage > 0 ? evolutionPathById(state.evolutionPath) : undefined;
+      hudAvatar.classList.toggle('evo-verdant', evoPath?.id === 'verdant');
+      hudAvatar.classList.toggle('evo-crimson', evoPath?.id === 'crimson');
+      hudAvatar.classList.toggle('evo-lunar', evoPath?.id === 'lunar');
+      hudAvatar.classList.toggle('is-evolved', Boolean(evoPath));
+      hudAvatar.dataset.evolution = evoPath ? `${evoPath.id}:${evoStage}` : 'none';
+      const avatarGlyph = hudAvatar.querySelector('span');
+      if (avatarGlyph) avatarGlyph.textContent = evoPath ? evoPath.glyph : '猿';
+      else hudAvatar.textContent = evoPath ? evoPath.glyph : '猿';
+      const heroLine = document.querySelector<HTMLElement>('.hero-line');
+      if (heroLine) {
+        heroLine.textContent = evoPath
+          ? `灵猿小妖 · ${evoPath.stageTitles[Math.max(0, evoStage - 1)]}`
+          : '灵猿小妖 · 无名';
+      }
+    }
     byId('trial-tile-state').textContent = allTrialCleared ? '无尽' : `第${state.towerCleared + 1}层`;
     byId('trial-btn').title = allTrialCleared
       ? `镇祟塔 · 已清净，可挑战无尽祟途${state.endlessBest > 0 ? `（最高 ${state.endlessBest} 层）` : ''}`

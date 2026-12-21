@@ -22,6 +22,7 @@ export const EVENTS = {
   equipRuneRefined: 'equip-rune-refined',
   equipRuneReforged: 'equip-rune-reforged',
   equipLockToggled: 'equip-lock-toggled',
+  evolutionChanged: 'evolution:changed',
   trialStarted: 'trial-started',
   perf: 'perf',
   latency: 'latency',
@@ -48,6 +49,7 @@ export const EVENTS = {
   uiClaimDailyDew: 'ui:claim-daily-dew',
   uiClaimDailyTask: 'ui:claim-daily-task',
   uiClaimJourneyGoal: 'ui:claim-journey-goal',
+  uiChooseEvolution: 'ui:choose-evolution',
   uiBuyChopCharges: 'ui:buy-chop-charges',
   uiReset: 'ui:reset',
 } as const;

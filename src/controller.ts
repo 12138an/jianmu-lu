@@ -9,6 +9,7 @@ import {
   DAILY_TASKS,
   DAILY_DEW_CHARGES,
   ENDLESS_START_FLOOR,
+  EVOLUTION_SWITCH_COST,
   GEAR_PRESET_COUNT,
   JOURNEY_GOALS,
   MAX_TEMPER_LEVEL,
@@ -24,6 +25,7 @@ import {
   TRIAL_FIRST_CLEAR_CHOP_CHARGES,
   autoChopIntervalMs,
   addCultivation,
+  applyEvolutionToTrialUnit,
   applyTrialBoons,
   clampRealmLevel,
   characterAttributes,
@@ -41,6 +43,9 @@ import {
   endlessFloorDef,
   endlessFloorReward,
   ensureDailyReset,
+  evolutionPathById,
+  evolutionStageForRealm,
+  evolutionStartingBoons,
   isJourneyGoalClaimed,
   isJourneyGoalComplete,
   loadState,
@@ -63,6 +68,7 @@ import {
   type GameState,
   type Item,
   type EndlessAffixDef,
+  type EvolutionPathId,
   type RuneId,
   type TrialBoonId,
   type TrialFloorDef,
@@ -206,6 +212,9 @@ export interface TrialStartedPayload {
   affix: EndlessAffixDef | null;
   /** 无尽模式：本层若胜利是否能刷新最高层并拿“新界首胜”奖励。 */
   recordAvailable: boolean;
+  /** 当前境界法相道途与阶段；未择道或结丹前为 null / 0。 */
+  evolutionPath: EvolutionPathId | null;
+  evolutionStage: number;
   floor: TrialFloorDef;
   player: TrialUnit;
   enemy: TrialUnit;
@@ -219,6 +228,13 @@ export interface TrialStartedPayload {
   /** 本趟祟途已选的吉签（仅内存；关闭祟试、重试或刷新即清空）。 */
   boons: TrialBoonId[];
   endlessBest: number;
+  state: GameState;
+}
+
+export interface EvolutionChangedPayload {
+  pathId: EvolutionPathId;
+  stage: number;
+  switching: boolean;
   state: GameState;
 }
 
@@ -283,6 +299,7 @@ export class GameController {
     bus.on(EVENTS.uiClaimDailyDew, this.onClaimDailyDew);
     bus.on(EVENTS.uiClaimDailyTask, this.onClaimDailyTask);
     bus.on(EVENTS.uiClaimJourneyGoal, this.onClaimJourneyGoal);
+    bus.on(EVENTS.uiChooseEvolution, this.onChooseEvolution);
     bus.on(EVENTS.uiBuyChopCharges, this.onBuyChopCharges);
     bus.on(EVENTS.uiReset, this.onReset);
     bus.on(EVENTS.revealClosed, this.onRevealClosed);
@@ -1121,7 +1138,8 @@ export class GameController {
   private onStartTrial = (): void => {
     if (this.revealOpen || this.trialActive || this.pendingDrop) return;
     this.cancelMultiChop();
-    this.trialBoons = [];
+    const evolutionStage = evolutionStageForRealm(this.state.realmLevel);
+    this.trialBoons = evolutionStartingBoons(this.state.evolutionPath, evolutionStage);
     this.lastTrialCanContinue = false;
     if (this.state.towerCleared >= TRIAL_FLOORS.length) {
       this.trialMode = 'endless';
@@ -1144,9 +1162,12 @@ export class GameController {
     const floor = TRIAL_FLOORS[floorIndex];
     if (!floor) return;
 
+    const evolutionPath = this.state.evolutionPath;
+    const evolutionStage = evolutionStageForRealm(this.state.realmLevel);
     const basePlayer = playerTrialUnit(this.state.equipped, this.state.tempers, this.state.rootLevel, this.state.realmLevel);
+    const evolvedPlayer = applyEvolutionToTrialUnit(basePlayer, evolutionPath, evolutionStage);
     const boons = [...this.trialBoons];
-    const player = applyTrialBoons(basePlayer, boons);
+    const player = applyTrialBoons(evolvedPlayer, boons);
     const result = simulateTrial(player, floor.enemy, this.random, floor.boss);
     let reward = 0;
     let chopChargesGain = 0;
@@ -1174,6 +1195,8 @@ export class GameController {
       mode: 'tower',
       affix: null,
       recordAvailable: true,
+      evolutionPath,
+      evolutionStage,
       floor,
       player,
       enemy: floor.enemy,
@@ -1195,9 +1218,12 @@ export class GameController {
     const floor = endlessFloorDef(floorNumber);
     const affix = endlessAffixForFloor(floorNumber);
     const recordAvailable = floorNumber > this.state.endlessBest;
+    const evolutionPath = this.state.evolutionPath;
+    const evolutionStage = evolutionStageForRealm(this.state.realmLevel);
     const basePlayer = playerTrialUnit(this.state.equipped, this.state.tempers, this.state.rootLevel, this.state.realmLevel);
+    const evolvedPlayer = applyEvolutionToTrialUnit(basePlayer, evolutionPath, evolutionStage);
     const boons = [...this.trialBoons];
-    const player = applyTrialBoons(basePlayer, boons);
+    const player = applyTrialBoons(evolvedPlayer, boons);
     const result = simulateTrial(player, floor.enemy, this.random);
     let reward = 0;
     let firstClear = false;
@@ -1224,6 +1250,8 @@ export class GameController {
       mode: 'endless',
       affix,
       recordAvailable,
+      evolutionPath,
+      evolutionStage,
       floor,
       player,
       enemy: floor.enemy,
@@ -1248,6 +1276,45 @@ export class GameController {
     this.trialActive = false;
     audio.playClick();
     this.startTrialNow();
+  };
+
+  /** 结丹境后择定法相道途：首次免费；换道消耗灵髓，并立即重绘角色与下一次祟试增益。 */
+  private onChooseEvolution = (pathId: unknown): void => {
+    if (this.revealOpen || this.trialActive || this.pendingDrop) return;
+    if (typeof pathId !== 'string') return;
+    const pathDef = evolutionPathById(pathId);
+    if (!pathDef) return;
+    const stage = evolutionStageForRealm(this.state.realmLevel);
+    if (stage < 1) {
+      bus.emit(EVENTS.toast, { text: '结成金丹后方可择定法相道途', tone: 'warn' });
+      return;
+    }
+    if (this.state.evolutionPath === pathDef.id) return;
+    const switching = this.state.evolutionPath !== null;
+    const cost = switching ? EVOLUTION_SWITCH_COST : 0;
+    if (this.state.essence < cost) {
+      bus.emit(EVENTS.toast, { text: `转修道途需灵髓 ${cost}，当前灵髓不足`, tone: 'warn' });
+      return;
+    }
+    this.refreshChopChargesForAction();
+    if (cost > 0) this.state.essence -= cost;
+    this.state.evolutionPath = pathDef.id;
+    this.syncAutoTimer();
+    this.saveNow();
+    audio.playBreakthrough();
+    this.emitState('settings');
+    bus.emit(EVENTS.evolutionChanged, {
+      pathId: pathDef.id,
+      stage,
+      switching,
+      state: this.state,
+    } satisfies EvolutionChangedPayload);
+    bus.emit(EVENTS.toast, {
+      text: switching
+        ? `转修·${pathDef.name} · ${pathDef.stageTitles[Math.max(0, stage - 1)]} · 灵髓 -${cost}`
+        : `择定道途·${pathDef.name} · ${pathDef.stageTitles[Math.max(0, stage - 1)]}`,
+      tone: 'reward',
+    });
   };
 
   private onTrialClosed = (): void => {

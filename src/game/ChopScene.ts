@@ -1,8 +1,20 @@
 import Phaser from 'phaser';
 import heroUrl from '../assets/char_hero_ink.png';
 import { bus, EVENTS } from '../bus';
-import type { BreakthroughPayload, ChopResult, DropChoicePayload, RootUpgradedPayload, StateSyncPayload } from '../controller';
-import { QUALITIES, RING_NEED, ROOT_LEVELS, SLOTS, unlockedRingSkills, type Item } from '../rules';
+import type { BreakthroughPayload, ChopResult, DropChoicePayload, EvolutionChangedPayload, RootUpgradedPayload, StateSyncPayload } from '../controller';
+import {
+  QUALITIES,
+  RING_NEED,
+  ROOT_LEVELS,
+  SLOTS,
+  evolutionPathById,
+  evolutionStageForRealm,
+  unlockedRingSkills,
+  type EvolutionPathDef,
+  type EvolutionPathId,
+  type GameState,
+  type Item,
+} from '../rules';
 import { createAllTextures } from './art';
 
 const DESIGN_WIDTH = 900;
@@ -31,6 +43,20 @@ const HERO_HEIGHT = 350;
 
 const FONT_FAMILY = '"KaiTi", "STKaiti", "Noto Serif CJK SC", serif';
 
+interface EvolutionPalette {
+  main: number;
+  bright: number;
+  deep: number;
+  accent: number;
+  aura: number;
+}
+
+const EVO_PALETTES: Record<EvolutionPathId, EvolutionPalette> = {
+  verdant: { main: 0x8fdf9e, bright: 0xdcffc0, deep: 0x245d49, accent: 0xffe0a0, aura: 0x8fdf9e },
+  crimson: { main: 0xff8d62, bright: 0xffe0a0, deep: 0x8e3424, accent: 0xffe39b, aura: 0xff9a6e },
+  lunar: { main: 0x9dbbff, bright: 0xe8f0ff, deep: 0x36488b, accent: 0xf3e6ab, aura: 0x9dbbff },
+};
+
 /**
  * 只负责表现：背景、建木、小妖、粒子、年轮弧、掉落光柱与震屏。
  * 状态结算在 controller 里；通过 bus 接收结果事件。
@@ -50,6 +76,14 @@ export class ChopScene extends Phaser.Scene {
   private charRoot!: Phaser.GameObjects.Container;
   private charRig!: Phaser.GameObjects.Container;
   private hero!: Phaser.GameObjects.Image;
+  private heroAura!: Phaser.GameObjects.Image;
+  private heroBack!: Phaser.GameObjects.Graphics;
+  private heroFront!: Phaser.GameObjects.Graphics;
+  private heroAuraTween: Phaser.Tweens.Tween | null = null;
+  /** 当前法相外观键（调试/自动验收可读）：mortal / unbound:N / verdant:N 等。 */
+  private evolutionVisualKey = 'mortal:0';
+  public evolutionStage = 0;
+  public evolutionFeatherCount = 0;
 
   private leafEmitter!: Phaser.GameObjects.Particles.ParticleEmitter;
   private chipEmitter!: Phaser.GameObjects.Particles.ParticleEmitter;
@@ -130,10 +164,17 @@ export class ChopScene extends Phaser.Scene {
     this.charRig = this.add.container(0, 0);
     this.charRoot.add(this.charRig);
 
+    this.heroAura = this.add
+      .image(0, -175, 'fxGlow')
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setVisible(false);
+    this.heroBack = this.add.graphics();
     this.hero = this.add.image(0, 0, 'inkHero').setOrigin(0.5, 1);
     this.hero.setScale(HERO_HEIGHT / this.hero.height);
     this.hero.setFlipX(true);
-    this.charRig.add(this.hero);
+    this.heroFront = this.add.graphics();
+    this.charRig.add([this.heroAura, this.heroBack, this.hero, this.heroFront]);
+    this.updateHeroAppearance({ realmLevel: 0, evolutionPath: null });
 
     this.tweens.add({
       targets: this.charRig,
@@ -222,6 +263,7 @@ export class ChopScene extends Phaser.Scene {
     bus.on(EVENTS.stateSync, this.handleStateSync);
     bus.on(EVENTS.rootUpgraded, this.handleRootUpgraded);
     bus.on(EVENTS.breakthrough, this.handleBreakthrough);
+    bus.on(EVENTS.evolutionChanged, this.handleEvolutionChanged);
     bus.on(EVENTS.dropChoice, this.handleDropChoice);
   }
 
@@ -230,6 +272,7 @@ export class ChopScene extends Phaser.Scene {
     bus.off(EVENTS.stateSync, this.handleStateSync);
     bus.off(EVENTS.rootUpgraded, this.handleRootUpgraded);
     bus.off(EVENTS.breakthrough, this.handleBreakthrough);
+    bus.off(EVENTS.evolutionChanged, this.handleEvolutionChanged);
     bus.off(EVENTS.dropChoice, this.handleDropChoice);
     this.input.off('pointerdown', this.handlePointerDown);
   };
@@ -243,9 +286,14 @@ export class ChopScene extends Phaser.Scene {
   private handleStateSync = (payload: StateSyncPayload): void => {
     this.setTreeStage(payload.state.rootLevel, false);
     this.drawRing(payload.state.ringProgress);
+    this.updateHeroAppearance(payload.state);
   };
 
   private handleBreakthrough = (payload: BreakthroughPayload): void => {
+    this.updateHeroAppearance(payload.state);
+    const breakthroughPath = payload.state.evolutionPath ? evolutionPathById(payload.state.evolutionPath) : undefined;
+    const haloColor = breakthroughPath ? EVO_PALETTES[breakthroughPath.id].aura : 0xffe4a3;
+    const pillarColor = breakthroughPath ? EVO_PALETTES[breakthroughPath.id].accent : 0xffe7ad;
     if (!this.reducedMotion) {
       this.cameras.main.flash(360, 255, 240, 196);
       this.cameras.main.shake(360, 0.006);
@@ -254,7 +302,7 @@ export class ChopScene extends Phaser.Scene {
       .image(CHAR_X, CHAR_Y - 155, 'fxGlow')
       .setDepth(17)
       .setBlendMode(Phaser.BlendModes.ADD)
-      .setTint(0xffe4a3)
+      .setTint(haloColor)
       .setAlpha(0.95)
       .setScale(0.42);
     this.tweens.add({
@@ -270,7 +318,7 @@ export class ChopScene extends Phaser.Scene {
       .setOrigin(0.5, 1)
       .setDepth(16)
       .setBlendMode(Phaser.BlendModes.ADD)
-      .setTint(0xffe7ad)
+      .setTint(pillarColor)
       .setAlpha(0.95)
       .setScale(0.85, 0.06);
     this.tweens.add({
@@ -290,6 +338,392 @@ export class ChopScene extends Phaser.Scene {
     this.leafEmitter.emitParticleAt(TREE_X + 60, TREE_Y - 300, 18);
     this.time.delayedCall(280, () => this.sparkEmitter.emitParticleAt(CHAR_X, CHAR_Y - 210, 20));
   };
+
+  /**
+   * 境界法相外观：引气=原形，筑基=金环道基，结丹后按道途与阶段绘制法相。
+   * 图形都画在原有小猿妖立绘前后，不替换、不改变角色碰撞与操作区域。
+   */
+  private updateHeroAppearance(state: Pick<GameState, 'realmLevel' | 'evolutionPath'>): void {
+    const stage = evolutionStageForRealm(state.realmLevel);
+    const pathDef = state.evolutionPath && stage > 0 ? evolutionPathById(state.evolutionPath) : undefined;
+    const key = pathDef ? `${pathDef.id}:${stage}` : state.realmLevel >= 1 ? `unbound:${state.realmLevel}` : 'mortal:0';
+    if (key === this.evolutionVisualKey) return;
+    this.evolutionVisualKey = key;
+    this.evolutionStage = stage;
+    this.heroBack.clear();
+    this.heroFront.clear();
+    this.evolutionFeatherCount = 0;
+    if (this.heroAuraTween) {
+      this.heroAuraTween.stop();
+      this.heroAuraTween = null;
+    }
+    let auraColor = 0xf2d28c;
+    let auraAlpha = 0;
+    let auraScale = 1.36;
+    if (pathDef) {
+      const palette = EVO_PALETTES[pathDef.id];
+      auraColor = palette.aura;
+      auraAlpha = [0.26, 0.33, 0.4, 0.47][Math.max(0, Math.min(3, stage - 1))];
+      auraScale = [1.55, 1.82, 2.08, 2.36][Math.max(0, Math.min(3, stage - 1))];
+      this.drawEvolvedHero(pathDef, stage, palette);
+    } else if (state.realmLevel >= 1) {
+      auraAlpha = state.realmLevel === 1 ? 0.16 : 0.23;
+      auraScale = state.realmLevel === 1 ? 1.36 : 1.56;
+      this.drawUnboundHero(state.realmLevel);
+    }
+    if (auraAlpha > 0) {
+      this.heroAura
+        .setVisible(true)
+        .setPosition(0, -175)
+        .setTint(auraColor)
+        .setScale(auraScale)
+        .setAlpha(auraAlpha);
+      if (!this.reducedMotion) {
+        this.heroAuraTween = this.tweens.add({
+          targets: this.heroAura,
+          scale: auraScale * 1.07,
+          alpha: Math.min(0.6, auraAlpha * 1.26),
+          duration: 2600,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
+      }
+    } else {
+      this.heroAura.setVisible(false);
+    }
+  }
+
+  private handleEvolutionChanged = (payload: EvolutionChangedPayload): void => {
+    this.updateHeroAppearance(payload.state);
+    const def = evolutionPathById(payload.pathId);
+    if (!def) return;
+    const palette = EVO_PALETTES[def.id];
+    const stage = Math.min(4, Math.max(1, payload.stage));
+    const halo = this.add
+      .image(CHAR_X, CHAR_Y - 175, 'fxGlow')
+      .setDepth(17)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setTint(palette.aura)
+      .setAlpha(0.95)
+      .setScale(0.5);
+    this.tweens.add({
+      targets: halo,
+      alpha: 0,
+      scale: 3.6,
+      duration: 950,
+      ease: 'Cubic.easeOut',
+      onComplete: () => halo.destroy(),
+    });
+    const pillar = this.add
+      .image(CHAR_X, CHAR_Y + 8, 'fxBeam')
+      .setOrigin(0.5, 1)
+      .setDepth(16)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setTint(palette.accent)
+      .setAlpha(0.92)
+      .setScale(0.86, 0.06);
+    this.tweens.add({
+      targets: pillar,
+      scaleX: 1.15,
+      scaleY: 1.28,
+      alpha: 0,
+      duration: 800,
+      ease: 'Cubic.easeOut',
+      onComplete: () => pillar.destroy(),
+    });
+    this.floatText(payload.switching ? `转修法相 · ${def.name}` : `法相觉醒 · ${def.name}`, TREE_X, RING_Y - 228, def.color, 34, 1800);
+    this.time.delayedCall(420, () => this.floatText(def.stageTitles[stage - 1], TREE_X, RING_Y - 180, '#F3D68E', 28, 1500));
+    this.sparkEmitter.emitParticleAt(CHAR_X, CHAR_Y - 170, 30);
+    if (def.id === 'verdant') this.leafEmitter.emitParticleAt(CHAR_X - 70, CHAR_Y - 270, 20);
+    else if (def.id === 'crimson') this.sparkEmitter.emitParticleAt(CHAR_X, CHAR_Y - 260, 22);
+    else this.sparkEmitter.emitParticleAt(CHAR_X - 50, CHAR_Y - 300, 22);
+    if (!this.reducedMotion) this.cameras.main.shake(240, 0.003);
+  };
+
+  private drawUnboundHero(realmLevel: number): void {
+    const back = this.heroBack;
+    const front = this.heroFront;
+    const bright = 0xffedb8;
+    const gold = 0xf1d290;
+    const ringCount = realmLevel >= 2 ? 2 : 1;
+    for (let index = 0; index < ringCount; index += 1) {
+      this.strokeHeroRing(back, 0, -264, 84 + index * 15, index === 0 ? gold : bright, index === 0 ? 0.44 : 0.24, index === 0 ? 2.4 : 1.5);
+    }
+    if (realmLevel >= 2) {
+      for (const [x, y, size] of [[-118, -302, 8], [118, -302, 8], [-140, -195, 6], [140, -195, 6]] as Array<[number, number, number]>) {
+        this.drawHeroStar(back, x, y, size, size * 0.42, 4, bright, 0.7);
+      }
+    }
+    const mark = realmLevel >= 2 ? 10 : 7;
+    this.drawHeroDiamond(front, 0, -166, mark, bright, 0.88, gold);
+    this.drawHeroStar(front, 0, -300, mark, mark * 0.36, 4, bright, 0.88);
+  }
+
+  private drawEvolvedHero(def: EvolutionPathDef, stage: number, palette: EvolutionPalette): void {
+    const back = this.heroBack;
+    const front = this.heroFront;
+    const { main, bright, deep, accent } = palette;
+
+    if (stage >= 3) {
+      const scale = stage === 4 ? 1.06 : 1;
+      const cape: Array<[number, number]> = [
+        [-58, -218], [-100, -154], [-126, -62], [-86, -76], [-48, -126],
+        [48, -126], [86, -76], [126, -62], [100, -154], [58, -218],
+      ].map(([x, y]) => [x * scale, y * scale] as [number, number]);
+      this.drawHeroPolygon(back, cape, deep, 0.56, accent, 0.36, 1.5);
+      this.drawHeroLine(back, [[0, -205], [0, -113]].map(([x, y]) => [x * scale, y * scale] as [number, number]), 1.2, accent, 0.24);
+    }
+
+    const feathers = stage >= 2 ? Math.min(5, stage + 1) : 0;
+    this.evolutionFeatherCount = feathers;
+    for (const side of [-1, 1] as const) {
+      for (let index = 0; index < feathers; index += 1) {
+        const t = feathers === 1 ? 0.5 : index / (feathers - 1);
+        const angleDeg = side > 0 ? -16 - t * 62 : -164 + t * 62;
+        const angle = Phaser.Math.DegToRad(angleDeg);
+        const baseX = side * (48 + t * 12);
+        const baseY = -202 - t * 16;
+        const length = (stage === 2 ? 138 : stage === 3 ? 158 : 176) * (1 - t * 0.14);
+        const tipX = baseX + Math.cos(angle) * length;
+        const tipY = baseY + Math.sin(angle) * length;
+        if (def.id === 'verdant') {
+          this.drawHeroLeaf(back, baseX, baseY, length, 32 + (1 - t) * 10, angle, main, accent, 0.82);
+          if (stage >= 3) this.drawHeroLeaf(back, baseX, baseY, length * 0.6, 17, angle, bright, accent, 0.5);
+          if (stage >= 4) this.drawHeroLeaf(back, baseX, baseY, length * 0.36, 11, angle, accent, accent, 0.52);
+        } else if (def.id === 'crimson') {
+          this.drawHeroFlame(back, baseX, baseY, length, 30 + (1 - t) * 8, angle, main, accent, 0.84);
+          this.drawHeroFlame(back, baseX, baseY, length * 0.58, 17, angle, bright, accent, 0.55);
+          if (stage >= 4) this.drawHeroFlame(back, baseX, baseY, length * 0.32, 10, angle, accent, accent, 0.55);
+        } else {
+          this.drawHeroLeaf(back, baseX, baseY, length * 0.94, 22 + (1 - t) * 7, angle, main, bright, 0.76);
+          this.drawHeroLeaf(back, baseX, baseY, length * 0.55, 12, angle, bright, accent, 0.5);
+          if (stage >= 3) this.drawHeroStar(back, tipX, tipY, 8, 3, 4, accent, 0.8, angle * 0.3);
+        }
+      }
+    }
+
+    const haloRadius = 86 + stage * 6;
+    this.strokeHeroRing(back, 0, -266, haloRadius, accent, 0.5, 2.6);
+    if (stage >= 3) this.strokeHeroRing(back, 0, -266, haloRadius + 13, main, 0.28, 1.6);
+    if (stage >= 4) this.strokeHeroRing(back, 0, -266, haloRadius + 27, accent, 0.25, 1.2);
+    if (stage >= 3) {
+      for (const angleDeg of [-145, -35, 35, 145]) {
+        const angle = Phaser.Math.DegToRad(angleDeg);
+        back.fillStyle(bright, 0.85);
+        back.fillCircle(Math.cos(angle) * haloRadius, -266 + Math.sin(angle) * haloRadius, stage === 4 ? 3.6 : 2.6);
+      }
+    }
+
+    if (def.id === 'verdant') {
+      this.drawHeroAntlers(back, stage, palette);
+      this.drawHeroDiamond(front, 0, -300, 8 + stage, accent, 0.94, bright);
+    } else if (def.id === 'crimson') {
+      for (const side of [-1, 1] as const) {
+        const angle = Phaser.Math.DegToRad(side > 0 ? -62 : -118);
+        const baseX = side * 24;
+        const baseY = -316;
+        const length = 58 + stage * 14;
+        this.drawHeroFlame(back, baseX, baseY, length, 26 + stage * 4, angle, main, accent, 0.88);
+        this.drawHeroFlame(back, baseX, baseY, length * 0.64, 15, angle, bright, accent, 0.56);
+      }
+      front.lineStyle(3, accent, 0.9);
+      front.beginPath();
+      front.arc(0, -312, 55, Phaser.Math.DegToRad(206), Phaser.Math.DegToRad(334));
+      front.strokePath();
+      this.drawHeroStar(front, 0, -298, 9 + stage, 3.4 + stage * 0.4, 4, bright, 0.94);
+    } else {
+      const radius = 26 + stage * 6;
+      const moonY = -358 - stage * 8;
+      this.drawHeroCrescent(back, 0, moonY, radius, radius * 0.38, bright, 0.88, accent, 0.8);
+      this.drawHeroStar(back, radius * 0.6, moonY - radius * 0.65, 7 + stage, 2.4, 4, accent, 0.8);
+      this.drawHeroStar(front, 0, -300, 9 + stage, 3.4 + stage * 0.4, 4, bright, 0.94, Math.PI / 4);
+    }
+
+    if (stage >= 2) {
+      for (const side of [-1, 1] as const) {
+        const angleDeg = side > 0 ? -58 : -122;
+        const angle = Phaser.Math.DegToRad(angleDeg);
+        const baseX = side * 50;
+        const baseY = -207;
+        if (def.id === 'verdant') {
+          this.drawHeroLeaf(front, baseX, baseY, 46 + stage * 4, 25 + stage * 2, angle, main, accent, 0.88);
+        } else if (def.id === 'crimson') {
+          this.drawHeroFlame(front, baseX, baseY, 44 + stage * 4, 24 + stage * 2, angle, main, accent, 0.88);
+        } else {
+          this.drawHeroLeaf(front, baseX, baseY, 44 + stage * 4, 18 + stage * 2, angle, main, bright, 0.85);
+          this.drawHeroStar(front, baseX + Math.cos(angle) * (44 + stage * 4), baseY + Math.sin(angle) * (44 + stage * 4), 6 + stage * 0.6, 2.3, 4, accent, 0.88);
+        }
+        front.fillStyle(accent, 0.92);
+        front.fillCircle(side * 48, -209, 3.4);
+      }
+    }
+
+    this.drawHeroDiamond(front, 0, -166, 9 + stage * 2, accent, 0.93, bright);
+    this.drawHeroDiamond(front, 0, -166, 4 + stage, main, 0.9, accent, 0.9);
+
+    if (stage >= 3) {
+      const sigils: Array<[number, number, number]> = [
+        [-128, -310, 7], [128, -310, 7], [-156, -200, 5], [156, -200, 5], [-92, -80, 4.5], [92, -80, 4.5],
+      ];
+      for (let index = 0; index < (stage === 3 ? 4 : sigils.length); index += 1) {
+        const [x, y, size] = sigils[index];
+        if (def.id === 'lunar') this.drawHeroStar(front, x, y, size + 1.5, size * 0.38, 4, bright, 0.72, Math.PI / 4);
+        else this.drawHeroDiamond(front, x, y, size + 1, index % 2 === 0 ? accent : bright, 0.68, accent, 0.8);
+      }
+    }
+  }
+
+  private drawHeroAntlers(g: Phaser.GameObjects.Graphics, stage: number, palette: EvolutionPalette): void {
+    const scale = 0.78 + stage * 0.1;
+    const trunkColor = stage >= 3 ? palette.accent : 0xcaa15e;
+    const branchColor = stage >= 3 ? palette.bright : 0xd7b474;
+    for (const side of [-1, 1] as const) {
+      const baseX = side * 17;
+      const baseY = -318;
+      const point = (x: number, y: number): [number, number] => [baseX + side * x * scale, baseY + y * scale];
+      this.drawHeroLine(g, [[0, 0], [8, -22], [14, -46], [22, -70]].map(([x, y]) => point(x, y)), 4.2, trunkColor, 0.95);
+      const branches: Array<Array<[number, number]>> = [
+        [[11, -36], [25, -49], [33, -67]],
+        [[14, -46], [8, -68], [13, -86]],
+        [[22, -70], [38, -82]],
+      ];
+      for (const branch of branches) this.drawHeroLine(g, branch.map(([x, y]) => point(x, y)), 2.3, branchColor, 0.9);
+      const tips = [point(22, -70), point(33, -67), point(13, -86), point(38, -82)];
+      for (let index = 0; index < tips.length; index += 1) {
+        const [x, y] = tips[index];
+        const leafAngle = Phaser.Math.DegToRad(side > 0 ? -42 - index * 7 : -138 + index * 7);
+        this.drawHeroLeaf(g, x, y, 10 + stage * 2.2, 5.4, leafAngle, index % 2 === 0 ? palette.bright : palette.main, palette.accent, 0.9);
+      }
+    }
+  }
+
+  private drawHeroCrescent(
+    g: Phaser.GameObjects.Graphics,
+    cx: number,
+    cy: number,
+    radius: number,
+    offsetX: number,
+    fill: number,
+    fillAlpha: number,
+    stroke: number,
+    strokeAlpha: number,
+  ): void {
+    const points: Array<[number, number]> = [];
+    const outerStart = Phaser.Math.DegToRad(55);
+    const outerEnd = Phaser.Math.DegToRad(305);
+    const segments = 22;
+    for (let index = 0; index <= segments; index += 1) {
+      const angle = outerStart + ((outerEnd - outerStart) * index) / segments;
+      points.push([cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius]);
+    }
+    const innerRadius = radius * 0.82;
+    for (let index = segments; index >= 0; index -= 1) {
+      const angle = outerStart + ((outerEnd - outerStart) * index) / segments;
+      points.push([cx + offsetX + Math.cos(angle) * innerRadius, cy + Math.sin(angle) * innerRadius]);
+    }
+    this.drawHeroPolygon(g, points, fill, fillAlpha, stroke, strokeAlpha, 1.5);
+  }
+
+  private drawHeroLeaf(
+    g: Phaser.GameObjects.Graphics,
+    baseX: number,
+    baseY: number,
+    length: number,
+    width: number,
+    angle: number,
+    fill: number,
+    stroke: number,
+    alpha: number,
+  ): void {
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const raw: Array<[number, number]> = [
+      [0, 0], [length * 0.26, -width * 0.46], [length * 0.62, -width * 0.42],
+      [length, 0], [length * 0.62, width * 0.42], [length * 0.26, width * 0.46],
+    ];
+    const points = raw.map(([x, y]) => [baseX + x * cos - y * sin, baseY + x * sin + y * cos] as [number, number]);
+    this.drawHeroPolygon(g, points, fill, alpha, stroke, Math.min(1, alpha + 0.05), 1.5);
+    this.drawHeroLine(g, [[baseX, baseY], [baseX + cos * length * 0.94, baseY + sin * length * 0.94]], 1, stroke, alpha * 0.65);
+  }
+
+  private drawHeroFlame(
+    g: Phaser.GameObjects.Graphics,
+    baseX: number,
+    baseY: number,
+    length: number,
+    width: number,
+    angle: number,
+    fill: number,
+    stroke: number,
+    alpha: number,
+  ): void {
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const raw: Array<[number, number]> = [
+      [0, 0], [length * 0.23, -width * 0.5], [length * 0.52, -width * 0.4],
+      [length * 0.9, -width * 0.12], [length, 0], [length * 0.56, width * 0.3],
+      [length * 0.22, width * 0.32],
+    ];
+    const points = raw.map(([x, y]) => [baseX + x * cos - y * sin, baseY + x * sin + y * cos] as [number, number]);
+    this.drawHeroPolygon(g, points, fill, alpha, stroke, Math.min(1, alpha + 0.1), 1.5);
+  }
+
+  private drawHeroPolygon(
+    g: Phaser.GameObjects.Graphics,
+    points: Array<[number, number]>,
+    fill: number,
+    fillAlpha: number,
+    stroke?: number,
+    strokeAlpha = 0.8,
+    lineWidth = 1.5,
+  ): void {
+    if (points.length < 3) return;
+    g.fillStyle(fill, fillAlpha);
+    g.beginPath();
+    g.moveTo(points[0][0], points[0][1]);
+    for (let index = 1; index < points.length; index += 1) g.lineTo(points[index][0], points[index][1]);
+    g.closePath();
+    g.fillPath();
+    if (stroke !== undefined) {
+      g.lineStyle(lineWidth, stroke, strokeAlpha);
+      g.beginPath();
+      g.moveTo(points[0][0], points[0][1]);
+      for (let index = 1; index < points.length; index += 1) g.lineTo(points[index][0], points[index][1]);
+      g.closePath();
+      g.strokePath();
+    }
+  }
+
+  private drawHeroLine(g: Phaser.GameObjects.Graphics, points: Array<[number, number]>, width: number, color: number, alpha: number): void {
+    if (points.length < 2) return;
+    g.lineStyle(width, color, alpha);
+    g.beginPath();
+    g.moveTo(points[0][0], points[0][1]);
+    for (let index = 1; index < points.length; index += 1) g.lineTo(points[index][0], points[index][1]);
+    g.strokePath();
+  }
+
+  private strokeHeroRing(g: Phaser.GameObjects.Graphics, cx: number, cy: number, radius: number, color: number, alpha: number, width: number): void {
+    g.lineStyle(width, color, alpha);
+    g.beginPath();
+    g.arc(cx, cy, radius, 0, Math.PI * 2);
+    g.strokePath();
+  }
+
+  private drawHeroDiamond(g: Phaser.GameObjects.Graphics, cx: number, cy: number, size: number, fill: number, fillAlpha: number, stroke: number, strokeAlpha = 0.9): void {
+    this.drawHeroPolygon(g, [[cx, cy - size], [cx + size * 0.72, cy], [cx, cy + size], [cx - size * 0.72, cy]], fill, fillAlpha, stroke, strokeAlpha, 1.4);
+  }
+
+  private drawHeroStar(g: Phaser.GameObjects.Graphics, cx: number, cy: number, outer: number, inner: number, points: number, color: number, alpha: number, rotation = 0): void {
+    const starPoints: Array<[number, number]> = [];
+    for (let index = 0; index < points * 2; index += 1) {
+      const radius = index % 2 === 0 ? outer : inner;
+      const angle = -Math.PI / 2 + rotation + (index * Math.PI) / points;
+      starPoints.push([cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius]);
+    }
+    this.drawHeroPolygon(g, starPoints, color, alpha);
+  }
 
   private handleRootUpgraded = (payload: RootUpgradedPayload): void => {
     const info = ROOT_LEVELS[payload.level - 1];

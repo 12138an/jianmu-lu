@@ -907,6 +907,164 @@ export function applyTrialBoons(unit: TrialUnit, boonIds: readonly TrialBoonId[]
   return { ...unit, stats };
 }
 
+/** 境界法相：结丹境后择定一条进化道途，随境界提升法相阶段，获得不同战斗被动与开局吉签。 */
+export type EvolutionPathId = 'verdant' | 'crimson' | 'lunar';
+export interface EvolutionStageBonus {
+  attackPct: number;
+  hpPct: number;
+  defensePct: number;
+  agilityPct: number;
+  crit: number;
+  combo: number;
+  dodge: number;
+  lifesteal: number;
+  counter: number;
+}
+export interface EvolutionPathDef {
+  id: EvolutionPathId;
+  name: string;
+  title: string;
+  glyph: string;
+  color: string;
+  accent: string;
+  deep: string;
+  /** 每趟祟试开局赠送的吉签；数量等于当前法相阶段。 */
+  boonId: TrialBoonId;
+  tagline: string;
+  /** 一至四阶：结丹 / 元婴·化神 / 炼虚·合体 / 大乘·真仙。 */
+  stageTitles: readonly [string, string, string, string];
+  /** 给法相面板与场景提示使用的形象描述。 */
+  visuals: readonly [string, string, string, string];
+  /** 每阶叠加的战斗被动。 */
+  bonus: EvolutionStageBonus;
+}
+export const EVOLUTION_CHOICE_REALM = 2;
+export const EVOLUTION_SWITCH_COST = 48;
+export const EVOLUTION_STAGE_NAMES = ['未择道', '初相', '法相', '道域', '极境'] as const;
+export const EVOLUTION_PATHS: readonly EvolutionPathDef[] = [
+  {
+    id: 'verdant',
+    name: '青木道',
+    title: '长生守望',
+    glyph: '木',
+    color: '#8fdf9e',
+    accent: '#ffe0a0',
+    deep: '#2e6a54',
+    boonId: 'guard',
+    tagline: '木灵披甲 · 守中带反',
+    stageTitles: ['青芽初萌', '木灵披甲', '建木法域', '长生道果'],
+    visuals: ['翠叶绕身 · 额间青印', '枝角叶翼 · 木灵肩甲', '四叶双翼 · 建木披风', '长生神环 · 金叶大翼'],
+    bonus: { attackPct: 0, hpPct: 0.08, defensePct: 0.10, agilityPct: 0, crit: 0, combo: 0, dodge: 0, lifesteal: 0, counter: 0.02 },
+  },
+  {
+    id: 'crimson',
+    name: '赤霄道',
+    title: '焚天战意',
+    glyph: '焰',
+    color: '#ff8d62',
+    accent: '#ffe39b',
+    deep: '#903426',
+    boonId: 'edge',
+    tagline: '赤焰为刃 · 一往无前',
+    stageTitles: ['丹火凝芒', '赤霄战衣', '焚天法域', '大日道果'],
+    visuals: ['赤焰绕身 · 眉间火印', '焰角金冠 · 赤羽战翼', '四羽双翼 · 赤霄披风', '大日神环 · 金焰大翼'],
+    bonus: { attackPct: 0.08, hpPct: 0, defensePct: 0, agilityPct: 0, crit: 0.02, combo: 0, dodge: 0, lifesteal: 0, counter: 0 },
+  },
+  {
+    id: 'lunar',
+    name: '玄月道',
+    title: '游星踏影',
+    glyph: '月',
+    color: '#9dbbff',
+    accent: '#f3e6ab',
+    deep: '#3c4c8d',
+    boonId: 'wind',
+    tagline: '月华入怀 · 来去无踪',
+    stageTitles: ['月华入怀', '星纱踏影', '玄月法域', '归月道果'],
+    visuals: ['月华绕身 · 额间星印', '月轮玄冠 · 星纱羽翼', '四羽双翼 · 玄月披风', '归月神环 · 星羽大翼'],
+    bonus: { attackPct: 0, hpPct: 0, defensePct: 0, agilityPct: 0.10, crit: 0, combo: 0.04, dodge: 0.02, lifesteal: 0.01, counter: 0 },
+  },
+];
+
+export function evolutionPathById(id: string): EvolutionPathDef | undefined {
+  return EVOLUTION_PATHS.find((path) => path.id === id);
+}
+
+/** 引气、筑基 = 0；结丹 = 初相1；元婴/化神 = 法相2；炼虚/合体 = 道域3；大乘/真仙 = 极境4。 */
+export function evolutionStageForRealm(realmLevel: number): number {
+  const realm = clampRealmLevel(realmLevel);
+  if (realm < EVOLUTION_CHOICE_REALM) return 0;
+  if (realm === 2) return 1;
+  if (realm <= 4) return 2;
+  if (realm <= 6) return 3;
+  return 4;
+}
+
+/** 当前阶段的开局赠送吉签（每阶 1 张，同名可叠）。 */
+export function evolutionStartingBoons(path: EvolutionPathId | null, stage: number): TrialBoonId[] {
+  if (!path || stage <= 0) return [];
+  const def = evolutionPathById(path);
+  if (!def) return [];
+  return Array.from({ length: Math.min(stage, 4) }, () => def.boonId);
+}
+
+/** 每阶增加的战斗被动文字，例如“攻击 +8% · 暴击 +2%”。 */
+export function evolutionPerStageBonusSummary(path: EvolutionPathId | null): string {
+  const def = path ? evolutionPathById(path) : undefined;
+  if (!def) return '';
+  const b = def.bonus;
+  const parts: string[] = [];
+  if (b.attackPct) parts.push(`攻击 +${Math.round(b.attackPct * 100)}%`);
+  if (b.hpPct) parts.push(`生命 +${Math.round(b.hpPct * 100)}%`);
+  if (b.defensePct) parts.push(`防御 +${Math.round(b.defensePct * 100)}%`);
+  if (b.agilityPct) parts.push(`敏捷 +${Math.round(b.agilityPct * 100)}%`);
+  if (b.crit) parts.push(`暴击 +${Math.round(b.crit * 100)}%`);
+  if (b.combo) parts.push(`连击 +${Math.round(b.combo * 100)}%`);
+  if (b.dodge) parts.push(`闪避 +${Math.round(b.dodge * 100)}%`);
+  if (b.lifesteal) parts.push(`吸血 +${Math.round(b.lifesteal * 100)}%`);
+  if (b.counter) parts.push(`反击 +${Math.round(b.counter * 100)}%`);
+  return parts.join(' · ');
+}
+
+/** 当前阶段已累计的战斗被动文字。 */
+export function evolutionBonusSummary(path: EvolutionPathId | null, stage: number): string {
+  const def = path ? evolutionPathById(path) : undefined;
+  if (!def || stage <= 0) return '';
+  const b = def.bonus;
+  const parts: string[] = [];
+  if (b.attackPct) parts.push(`攻击 +${Math.round(b.attackPct * stage * 100)}%`);
+  if (b.hpPct) parts.push(`生命 +${Math.round(b.hpPct * stage * 100)}%`);
+  if (b.defensePct) parts.push(`防御 +${Math.round(b.defensePct * stage * 100)}%`);
+  if (b.agilityPct) parts.push(`敏捷 +${Math.round(b.agilityPct * stage * 100)}%`);
+  if (b.crit) parts.push(`暴击 +${Math.round(b.crit * stage * 100)}%`);
+  if (b.combo) parts.push(`连击 +${Math.round(b.combo * stage * 100)}%`);
+  if (b.dodge) parts.push(`闪避 +${Math.round(b.dodge * stage * 100)}%`);
+  if (b.lifesteal) parts.push(`吸血 +${Math.round(b.lifesteal * stage * 100)}%`);
+  if (b.counter) parts.push(`反击 +${Math.round(b.counter * stage * 100)}%`);
+  return parts.join(' · ');
+}
+
+/** 把当前法相的道途形象与每阶被动作用到玩家祟试单位上（在吉签之前结算）。 */
+export function applyEvolutionToTrialUnit(unit: TrialUnit, path: EvolutionPathId | null, stage: number): TrialUnit {
+  const def = path ? evolutionPathById(path) : undefined;
+  if (!def || stage <= 0) return unit;
+  const b = def.bonus;
+  const stages = Math.min(4, stage);
+  const stats: ItemStats = {
+    ...unit.stats,
+    attack: Math.round(unit.stats.attack * (1 + b.attackPct * stages)),
+    hp: Math.round(unit.stats.hp * (1 + b.hpPct * stages)),
+    defense: Math.round(unit.stats.defense * (1 + b.defensePct * stages)),
+    agility: Math.round(unit.stats.agility * (1 + b.agilityPct * stages)),
+    crit: Math.min(BATTLE_STAT_CAPS.crit, unit.stats.crit + b.crit * stages),
+    combo: Math.min(BATTLE_STAT_CAPS.combo, unit.stats.combo + b.combo * stages),
+    dodge: Math.min(BATTLE_STAT_CAPS.dodge, unit.stats.dodge + b.dodge * stages),
+    lifesteal: Math.min(BATTLE_STAT_CAPS.lifesteal, unit.stats.lifesteal + b.lifesteal * stages),
+    counter: Math.min(BATTLE_STAT_CAPS.counter, unit.stats.counter + b.counter * stages),
+  };
+  return { ...unit, title: `${def.name} · ${def.stageTitles[Math.max(0, stages - 1)]}`, stats };
+}
+
 export function playerTrialUnit(
   equipped: readonly (Item | null)[],
   tempers: readonly number[],
@@ -1159,6 +1317,8 @@ export interface GameState {
   rootLevel: number;
   /** 角色境界下标，0 = 引气 … 8 = 真仙；由修为渡劫提升。 */
   realmLevel: number;
+  /** 境界法相道途；结丹境前为 null，择定后随境界自动觉醒更高阶法相。 */
+  evolutionPath: EvolutionPathId | null;
   /** 当前境界已积累的修为（封顶在当前境界的 requiredCultivation）。 */
   cultivation: number;
   /** 剩余砍树次数（桃露）；每次砍树消耗 1。 */
@@ -1335,6 +1495,7 @@ export function createInitialState(): GameState {
     drops: 0,
     rootLevel: 1,
     realmLevel: 0,
+    evolutionPath: null,
     cultivation: 0,
     chopCharges: CHOP_CHARGE_INITIAL,
     chopChargeAt: Date.now(),
@@ -1713,6 +1874,9 @@ function parseSave(raw: unknown): GameState | null {
     drops: clampInt(raw.drops, 0, Number.MAX_SAFE_INTEGER, 0),
     rootLevel: clampRootLevel(typeof raw.rootLevel === 'number' ? raw.rootLevel : 1),
     realmLevel,
+    evolutionPath: raw.evolutionPath === 'verdant' || raw.evolutionPath === 'crimson' || raw.evolutionPath === 'lunar'
+      ? raw.evolutionPath
+      : null,
     cultivation,
     // 旧存档没有桃露字段：第一次升级到本版时补满 30 次；已领晨露日期默认未领。
     chopCharges: typeof raw.chopCharges === 'number'

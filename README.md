@@ -2,7 +2,7 @@
 
 个人自娱的单机修仙放置游戏，项目与全部工作文件都在 **`D:\work\建木录`**。
 
-当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、21 条永久行记目标与「建木行者」称号/头像框、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、通关后无尽祟途与每五层轮换的祟厄词缀、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
+当前是可玩的 M0+ / v0.3.0：**竖屏寻道式主界面、首次上手的修行手札与底部上下文提示、21 条永久行记目标与「建木行者」称号/头像框、桃露（有限砍树次数）、随机掉宝概率、每日修行日课、境界与渡劫、境界法相与三条分支进化链（青木 / 赤霄 / 玄月，四阶外观与战斗被动）、砍树、掉落后的替换 / 分解选择、年轮、十二器、道行、角色属性、自动砍树、九阶树形、根脉晋阶、年轮技、器纹与四派流派、藏器匣与三套换装预设、器匣、淬炼、洗炼、定向重铸、护纹、共鸣、十层镇祟塔（含终章镇祟王）与层间三选一吉签、通关后无尽祟途与每五层轮换的祟厄词缀、一键连砍、合成音效、粒子、新录、本地存档**全部可用。已上线 **Android 应用 + GitHub Pages 托管 + 应用内检查更新**（见下方「Android 应用与更新」）。
 
 > **本轮重做（2026-12-20）：** 按试玩反馈，从桌面仪表盘改成 **900×1600 的 9:16 竖屏**，尽量贴近《寻道大千》的主界面感觉：左上圆形头像 + 角色名 + 道行 + 灵髓资源；顶部传闻条；深青墨色林间主舞台（月轮、雾气、建木、小妖）；根脉名与境界盖在树根处；修为条（年轮）+ 右侧「养根」金钮；四维横排；4×3 十二器格 + 右侧最近所得竖列；底部四枚功能图标夹着正中央的圆形金色「砍树」大按钮。六项战斗属性仍收进「详细属性」面板，点四维横条或底部「属性」打开。
 >
@@ -86,6 +86,23 @@
 - **实现**：`rules.ts` 新增 `ENDLESS_START_FLOOR / ENDLESS_AFFIXES / endlessAffixForFloor / endlessFloorReward / endlessCheckpointFloor / endlessFloorDef`，`GameState.endlessBest`（初始 0；parseSave clamp 旧档默认0；重置清0）；`TrialStartedPayload` 新增 `mode:'tower'|'endless'`、`affix`、`recordAvailable`、`endlessBest`。`controller.onStartTrial` 在 `towerCleared>=10` 时切无尽并从 `endlessCheckpointFloor(endlessBest)` 出发；`startEndlessTrialNow` 纯模拟、新纪录才加灵髓、更新 `endlessBest` 与 `endlessFloor`，胜者置 `lastTrialCanContinue=true`；`onChooseTrialBoon` 复用 `startTrialNow` 分支，无尽时继续下一层；关闭/重试/重开清吉签与模式。HUD `onTrialStarted` 切换标题/奖励标签/词缀栏/最高纪录；`finishTrialPlayback` 无尽胜利显示「新界已越 / 祟退」、新界灵髓、最高层与「择签 · 下一层 + 止步」，失败显示「力有不逮 / 劫数已尽」、最高层保留、`再入祟途`；`nextTrial` 对无尽任意胜局开三签；`trial-endless` 仅普通终章首通显示；`applyState` 将通关后的快捷格副标题设为「无尽」，按钮 title 提示 `已清净，可挑战无尽祟途（最高 N 层）`。`style.css` 末尾新增赭红-深绿词缀条、金色踏入无尽按钮；手机端四维大字允许换行，避免高练度数值把左右两栏撑出卡片。
 - **手机与对手**：390×844 实测词缀条、`#trial-next`、`#trial-retry` 等可正常显示；超高练度数值换行后 card scrollWidth=clientWidth=376、无横向溢出。第 11–16 层测试用超高属性只做流程验收（截图中的巨大四维是测试注入），正式敌人成长与奖励按公式计算。
 - **自动验收**：smoke 独立 900×1600 context 注入通关状态与 12 件高属器 → 点 `#trial-btn` 直接 `mode:endless` 第 11 层，词缀 `frenzy`、标题「无尽祟途 · 每五层换一祟厄」、`recordAvailable=true`；点跳过演出后显示「新界已越 / 新界首胜 · 灵髓 +6,136 · 最高 11 层」与「择签 · 下一层」；连续 6 层（11→16）每层点 `trial-next` 后选 `edge` 吉签，逐层收集 `trial-started` payload：楼层递增、`firstClear=true`、`endlessBest=floor`、boons 长度 0→5 且全 edge；第 11–15 层 `affixId=frenzy`，16 层 `bulwark/坚壁`；总奖励 57,936 与 state.essence 一致；`towerCleared` 仍 10。点「止步」关闭并 reload → `endlessBest=16` 保留，`#trial-btn` title 含「无尽祟途」「最高 16 层」。重入从第 16 层出发，`recordAvailable=false/reward=0`，头部「已越 / 0」且仍坚壁；胜利显示「祟退 / 此界已越…」且无「灵髓 +」，最高仍16；关闭后清空装备再入（仍16层）→ 败北时最高16保留、显示「再入祟途」、下一层隐藏；点再入从16层开始且 `boons=[]`。截图 `m0-27-endless.png`（第11层狂祟战斗）、`m0-28-endless-victory.png`（第11层新界首胜）、`m0-29-endless-bulwark.png`（第16层坚壁+5签）、`m0-30-endless-record.png`（最高16主屏）、`m0-31-endless-defeat.png`（弱器装败北保留纪录）；summary 新增 `endlessTest {unlockTowerCleared:10, startFloor:11, floorsCleared:16, best:16, affixSequence:['frenzy'×5,'bulwark'], boonsCarry:true, rewardsTotal:57936, oldFloorRewardZero:true, checkpointReplayFloor:16, defeatKeptBest:true, retryClearsBoons:true, reloadPersisted:true}`。终章测试额外断言 `#trial-endless` 可见；快捷格副标题断言更新为「无尽」。
+
+### 境界法相与分支进化（青木道 / 赤霄道 / 玄月道）
+
+- **解锁与自动提示**：首次从筑基突破至 **结丹** 时，突破演出提示「可择定法相道途」；演出 1.88 秒结束后自动弹出 `#evolution-panel`。法相入口是底部提示条 `#evolution-btn`「法相」（在「行记 / 手札」左边），结丹后未择道显示 `!` 徽标；之后也可随时手动打开。结丹前可从「法相」查看三条道途但按钮禁用「结丹境可选」。
+- **三条道途**：
+  | 道途 | 定位 | 每阶战斗被动（仅祟试 / 无尽，在吉签前结算） | 每趟祟试额外吉签（数量=法相阶段） | 四阶名称 | 核心形象 |
+  | --- | --- | --- | --- | --- | --- |
+  | 青木道 · 长生守望 | 守中带反 | 生命 +8% · 防御 +10% · 反击 +2% | 镇岳签 ×阶 | 青芽初萌→木灵披甲→建木法域→长生道果 | 金绿灵环、枝角、叶翼、建木披风、青木头像印「木」 |
+  | 赤霄道 · 焚天战意 | 一往无前 | 攻击 +8% · 暴击 +2% | 破锋签 ×阶 | 丹火凝芒→赤霄战衣→焚天法域→大日道果 | 赤金火环、焰角金冠、赤焰羽翼、赤霄披风、焰印头像「焰」 |
+  | 玄月道 · 游星踏影 | 来去无踪 | 敏捷 +10% · 连击 +4% · 闪避 +2% · 吸血 +1% | 流云签 ×阶 | 月华入怀→星纱踏影→玄月法域→归月道果 | 蓝银月环、眉间星印、月牙玄冠、星羽翼、星点、月印头像「月」 |
+  以上“每阶”会按阶段相加；额外吉签直接放进本趟 `trialBoons`，可再叠加层间签。例：青木初相开局自带镇岳签×1 + 被动生命/防御/反击提升；玄月法相（2阶）开局流云签×2 且敏捷/连击/闪避/吸血提升。
+- **四阶随境界自动成长**（`evolutionStageForRealm`）：结丹=初相1；元婴/化神=法相2；炼虚/合体=道域3；大乘/真仙=极境4。每次突破在对应阶段提升时突破演出追加「法相 · 新阶段名」；主界面 `.hero-line` 自动改为 `灵猿小妖 · 当前法相名`，左上头像变成道途印字并点亮道途色光环；祟试玩家一侧标题显示 `青木道 · 青芽初萌` 等，战力计算自动生效。
+- **形象进化（Phaser 程序绘制，不引入新位图 / 不借原作素材）**：保留原创小猿妖立绘本体，在 `ChopScene` 的 `charRig` 中增加前/后两层 Graphics 与 `fxGlow` 法相灵光。引气=原形；筑基=金环 + 额印 + 胸口道的「道基」；结丹后按道途绘制：阶段1=单/双层灵环 + 头冠 / 额印 / 胸口印 + 道途色 aura；阶段2=展开每侧 **3片** 叶翼 / 赤焰羽 / 星羽，并加入枝角 / 焰角金冠 / 月牙玄冠 + 肩甲；阶段3=每侧 **4片** 翼 + 外环 + 披风 + 法相星点；阶段4=每侧 **5片** 大翼 + 三重神环 + 金叶/金焰/星羽层次 + 更多悬浮印记 + 最大范围呼吸光晕。道途色：青木绿金、赤霄赤金、玄月色蓝银。`evolutionVisualKey` 记录 `mortal:0 / unbound:N / verdant:N / crimson:N / lunar:N`，`evolutionFeatherCount` 记录每侧翼片数（0 / 0 / 3 / 4 / 5）。`EVENTS.evolutionChanged` 触发场景光环、光柱、粒子与「法相觉醒/转修法相」飘字；`breakthrough` 的光效也随道途染色。
+- **择道与转修**：首次择道 **免费**，点击任意道途卡底部 `择此道途`；之后可随时在法相面板 **转修** 另一条道途，固定消耗灵髓 **48**（`EVOLUTION_SWITCH_COST`），当前道途卡显示「当前道途」且按钮禁用，另两卡显示「转修 · 灵髓 48」（灵髓不足则禁用）。转修只改 `evolutionPath`，不重置境界、法相阶段、器装、行记或其他进度；首次择道 `onChooseEvolution` 还会在祟试 / 新录 / 掉落选择进行中拒绝。每次进入祟试 / 无尽会按当前道途与阶段重新发放`开局吉签`（`evolutionStartingBoons`），不会重复叠加到下一趟之外。
+- **存档与旧档**：`GameState.evolutionPath: EvolutionPathId | null`（初始/重置 null；`parseSave` 只接受 `verdant/crimson/lunar`，旧档缺省 null；v2 迁移测试断言 null）。法相阶段不另存，由 `realmLevel` 推导；`endlessBest` 等既有字段不变。
+- **UI 与互斥**：`#evolution-panel` 内显示当前道途与阶段；三张道途卡（道途印、名号、tagline、当前/下一阶段名、形象描述、四阶链、每阶被动、当前已获、开局吉签、逐阶形象链和选择按钮）；手机 ≤700px 改单列全宽可滚动，`.evolution-card` 100% 宽、`evolution-paths` 1 栏，底部三按钮「法相 / 行记 / 手札」仍适配 390×844。加入 Escape/F1、点遮罩、× 关闭与 Space 拦截；与手札/行记/桃露/日课/藏器/器格/属性/渡劫浮层互斥。突破到结丹的自动弹出只在 `previousRealm<2 && realmLevel>=2 && !evolutionPath` 时触发，不影响既有 0→1、7→8 渡劫流程。avatar class `evo-verdant/crimson/lunar` 与 `is-evolved` 供样式与测试读取。
+- **自动验收（smoke 已通过）**：独立 900×1600 evolutionContext 注入 12 件试器（战攻1200/血9000/防400/敏300，其余战斗属性0，全品质8、器阶10、根3、初始灵髓500、初始 realm1）；筑基未择道 key=`unbound:1`、badge hidden；点突破 1→2 → 结丹演出文字含「可择定法相道途」→ 自动弹出面板（3路径、3启用、badge='!'、current 含首次择道免费）→ key `unbound:2` → 截图 m0-32-evolution-panel.png。点 verdant → path=verdant、essence 不变（首次免费）、toast 含「择定道途·青木道 · 青芽初萌」、badge 隐藏、avatar `evo-verdant is-evolved` 文本「木」、hero-line 含青芽初萌、key `verdant:1`、stage1/feathers0 → 截图 m0-33-hero-verdant-stage1.png。祟试三连（每轮读取 trial-started 后即 close）：verdant 玩家 title 青木道·青芽初萌、boons ['guard']；转 crimson 扣48、title 赤霄道·丹火凝芒、boons ['edge']；转 lunar 扣48、title 玄月道·月华入怀、boons ['wind']；三份统计比较：verdant.hp>crimson.hp 且 def> 且 counter>；crimson.attack>verdant.attack 且 crit>；lunar.agility>crimson.agility 且 combo/lifesteal>verdant（真实被动 + 开局签 + 四维均生效）。之后 debugSetCultivation 到 realm3/5/8 验 key lunar:2/3/4、stage2/3/4、feathers 3/4/5、hero-line 含星纱踏影/归月道果；截图 m0-36-hero-lunar.png；转赤霄（扣48）到 key crimson:4、avatar 赤印、feathers5 → 截图 m0-35-hero-crimson.png；转青木（扣48）到 verdant:4、feathers5、avatar 木印 → 截图 m0-34-hero-verdant.png；reload 后 path=verdant/realm8、key verdant:4、hero-line 长生道果、头像/徽标状态、essence 均保留。另 mobile context 在 realm0→2 后点法相：卡 left/right 在 390 内、scrollWidth≤clientWidth、3 条可选 → 截图 m0-37-mobile-evolution.png；tap crimson → path 保存、badge 隐藏、avatar evo-crimson、scene key crimson:1，×关闭，无 pageerror。summary `evolutionTest {choiceRealm:2, paths:3, firstChoiceFree:true, switchCost:48, trialBoons:{verdant:['guard'],crimson:['edge'],lunar:['wind']}, trialStats:…, stageKeys:['verdant:1','lunar:2','lunar:3','lunar:4','crimson:4','verdant:4'], feathersByStage:[0,3,4,5], reloadPersisted:true}`；截图新增 m0-32..37。v2 迁移测试另断言 `evolutionPath===null && endlessBest===0`。
 
 也可以手动在 `D:\work\建木录` 下执行：
 
@@ -196,6 +213,18 @@ pnpm smoke      # 浏览器自动验收（需先启动 preview:4173，或设置 
 ![无尽止步后的主屏：祟试快捷格显示无尽，悬停提示已清净并可挑战无尽祟途](docs/screenshots/m0-30-endless-record.png)
 
 ![无尽弱器装败北：祟途止于第 16 层，最高 16 层纪录保留，可点「再入祟途」从五层碑重来](docs/screenshots/m0-31-endless-defeat.png)
+
+![结丹境自动弹出的境界法相面板：青木道、赤霄道、玄月道三张道途卡，写清每阶被动、开局吉签与四阶形象](docs/screenshots/m0-32-evolution-panel.png)
+
+![青木道·青芽初萌（结丹境初相）：金绿灵环、枝角、额间青印，头像换成木印](docs/screenshots/m0-33-hero-verdant-stage1.png)
+
+![青木道·长生道果（真仙极境）：每侧五片金叶大翼、三重神环、建木披风与青木光晕](docs/screenshots/m0-34-hero-verdant.png)
+
+![赤霄道·大日道果（真仙极境）：赤金火环、焰角金冠、赤焰大翼与赤霄披风，头像换成焰印](docs/screenshots/m0-35-hero-crimson.png)
+
+![玄月道·归月道果（真仙极境）：月牙玄冠、星纱大翼、玄月披风与星点，头像换成月印](docs/screenshots/m0-36-hero-lunar.png)
+
+![手机法相面板（390×844）：单列可滚，三张道途卡与转修按钮完整可点](docs/screenshots/m0-37-mobile-evolution.png)
 
 > 以上截图由自动验收脚本截取；画面里的高额道行与灵髓是测试注入值，用来看 UI、树形、器纹与数值，不是正常开局。旧版横屏总览图 `m0-07-root-stages.jpg` 已随改版删除。
 

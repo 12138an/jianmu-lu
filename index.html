@@ -30,7 +30,7 @@
         <header class="main-top">
           <div class="hud-avatar" aria-hidden="true"><span>猿</span></div>
           <div class="hud-who">
-            <div class="hero-line">灵猿小妖 · 无名</div>
+            <div class="hero-line" id="hero-line">灵猿小妖 · 无名</div>
             <div class="hud-realm">都广之野 · 建木残根 <span id="honor-title">寻道</span></div>
           </div>
           <div class="power-block">
@@ -122,6 +122,7 @@
         <div class="bottom-meta">
           <div id="coach-tip" class="control-hint">点树 / <kbd>空格</kbd> / 大斧砍树 · 每次耗 1 次桃露</div>
           <div class="bottom-meta-actions">
+            <button id="evolution-btn" type="button" class="guide-link evolution-link" title="打开境界法相 · 结成金丹后解锁">法相<span id="evolution-badge" class="journey-badge evolution-badge" hidden></span></button>
             <button id="journey-btn" type="button" class="guide-link journey-link" title="打开行记 · 永久阶段目标">行记<span id="journey-badge" class="journey-badge" hidden></span></button>
             <button id="guide-btn" type="button" class="guide-link" title="打开修行手札与当前建议">手札</button>
             <button id="debug-btn" type="button" class="debug-link" aria-expanded="false" title="调试面板（F1）">调试 <kbd>F1</kbd></button>
@@ -401,6 +402,23 @@
             </div>
             <div id="journey-groups" class="journey-groups"></div>
             <div class="journey-foot">行记永久保留；奖励领取后不会随日课重置或换装消失。</div>
+          </div>
+        </div>
+
+        <div id="evolution-panel" class="evolution-panel" hidden>
+          <div class="evolution-card" role="dialog" aria-modal="true" aria-label="境界法相">
+            <button id="evolution-close" type="button" class="evolution-close" aria-label="关闭境界法相">×</button>
+            <div class="evolution-head">
+              <span class="evolution-seal" aria-hidden="true">相</span>
+              <div>
+                <div class="evolution-kicker">境界法相 · 道途演化</div>
+                <h2 class="evolution-title">境界法相</h2>
+              </div>
+            </div>
+            <p class="evolution-lead">结成金丹后择定一条进化道途。法相随境界自动成长：除了四维与道行，还会改变祟试被动、开局吉签和角色形象。</p>
+            <div class="evolution-current" id="evolution-current">结成金丹后开启法相进化；择定道途后随境界自动成长。</div>
+            <div class="evolution-paths" id="evolution-paths"></div>
+            <div class="evolution-foot">首次择道免费；改换道途需灵髓 48。已获得的境界、法相阶段与装备不会因转修重置。</div>
           </div>
         </div>
 

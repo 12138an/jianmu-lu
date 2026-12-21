@@ -1666,6 +1666,37 @@ try {
   await mobilePage.waitForFunction(() => Boolean(window.__JIANMU?.game?.isBooted), undefined, { timeout: 30000 });
   await mobilePage.waitForTimeout(350);
   check((await gameState(mobilePage)).state.journeyClaimedMask === 1, '行记领取位应在手机刷新后永久保留');
+  await mobilePage.evaluate(() => window.__JIANMU.controller.debugSetCultivation(0, 2));
+  await mobilePage.waitForTimeout(220);
+  check((await mobilePage.locator('#evolution-badge').textContent()) === '!' && await mobilePage.locator('#evolution-badge').isVisible(), '手机到结丹且未择道时法相入口应出现提示徽标');
+  await mobilePage.locator('#evolution-btn').tap();
+  await mobilePage.waitForSelector('#evolution-panel:not([hidden])', { timeout: 1000 });
+  await mobilePage.waitForTimeout(240);
+  const mobileEvolutionFit = await mobilePage.evaluate(() => {
+    const card = document.querySelector('.evolution-card');
+    const box = card.getBoundingClientRect();
+    return {
+      left: box.left,
+      right: box.right,
+      scrollWidth: card.scrollWidth,
+      clientWidth: card.clientWidth,
+      paths: document.querySelectorAll('.evolution-path').length,
+      enabled: document.querySelectorAll('.evolution-choose:not(:disabled)').length,
+    };
+  });
+  check(mobileEvolutionFit.left >= 0 && mobileEvolutionFit.right <= 390 && mobileEvolutionFit.scrollWidth <= mobileEvolutionFit.clientWidth + 1, '手机端法相面板应全宽可滚动且不横向溢出');
+  check(mobileEvolutionFit.paths === 3 && mobileEvolutionFit.enabled === 3, '手机法相面板应显示三条可选进化道途');
+  await mobilePage.screenshot({ path: join(shots, 'm0-37-mobile-evolution.png') });
+  await mobilePage.locator('.evolution-choose[data-path="crimson"]').tap();
+  await mobilePage.waitForTimeout(260);
+  const mobileEvolutionChosen = await gameState(mobilePage);
+  check(mobileEvolutionChosen.state.evolutionPath === 'crimson', '手机端点选赤霄道后应保存 evolutionPath=crimson');
+  check(await mobilePage.locator('#evolution-badge').isHidden(), '择定道途后法相入口提示徽标应隐藏');
+  check(await mobilePage.locator('.hud-avatar.evo-crimson.is-evolved').count() === 1, '手机择定赤霄道后头像应带赤霄道法相标识');
+  await mobilePage.locator('#evolution-close').tap();
+  await mobilePage.waitForTimeout(160);
+  check(!(await mobilePage.locator('#evolution-panel').isVisible()), '手机端点 × 应关闭法相面板');
+  check((await mobilePage.evaluate(() => window.__JIANMU.game.scene.getScene('ChopScene').evolutionVisualKey)) === 'crimson:1', '手机择定赤霄道后应切换为赤霄初相角色外观');
   check(mobileErrors.length === 0, `手机端不应有页面错误：${mobileErrors.join(' | ')}`);
   await mobileContext.close();
 
@@ -1956,6 +1987,193 @@ try {
   check(endlessErrors.length === 0, `无尽祟途流程不应有页面错误：${endlessErrors.join(' | ')}`);
   await endlessContext.close();
 
+  // —— 境界法相：结丹自动弹出三选一、首次免费/转修灵髓48、三条道途的被动+开局吉签与外观进化 ——
+  const evolutionContext = await browser.newContext({ viewport: { width: 900, height: 1600 } });
+  const evolutionPage = await evolutionContext.newPage();
+  const evolutionErrors = [];
+  evolutionPage.on('pageerror', (error) => evolutionErrors.push(`pageerror: ${error.message}`));
+  await evolutionPage.goto(gameUrl, { waitUntil: 'networkidle', timeout: 30000 });
+  await waitForGame(evolutionPage);
+  await evolutionPage.waitForTimeout(160);
+  const readHeroVisual = () => evolutionPage.evaluate(() => {
+    const scene = window.__JIANMU.game.scene.getScene('ChopScene');
+    return { key: scene.evolutionVisualKey, stage: scene.evolutionStage, feathers: scene.evolutionFeatherCount };
+  });
+  await evolutionPage.evaluate(() => {
+    const c = window.__JIANMU.controller;
+    const stats = { attack: 1200, hp: 9000, defense: 400, agility: 300, combo: 0, crit: 0, stun: 0, dodge: 0, lifesteal: 0, counter: 0 };
+    c.state.realmLevel = 1;
+    c.state.cultivation = 90;
+    c.state.evolutionPath = null;
+    c.state.rootLevel = 3;
+    c.state.equipped = Array.from({ length: 12 }, (_, index) => ({ id: `evo-${index}`, slotId: index, qualityIndex: 8, name: `法相试器 ${index + 1}`, power: 666, rune: 'ring', stats: { ...stats }, locked: false }));
+    c.state.tempers = Array.from({ length: 12 }, () => 10);
+    c.state.towerCleared = 0;
+    c.state.endlessBest = 0;
+    c.state.journeyClaimedMask = 0;
+    c.state.essence = 500;
+    c.state.chopCharges = 10;
+    c.saveNow();
+    c.emitState('charges');
+    window.__evoLogs = [];
+    window.__JIANMU.bus.on('trial-started', (payload) => {
+      window.__evoLogs.push({
+        mode: payload.mode,
+        floorNumber: payload.floorNumber,
+        title: payload.player.title,
+        stats: { ...payload.player.stats },
+        boons: [...payload.boons],
+        evolutionPath: payload.evolutionPath,
+        evolutionStage: payload.evolutionStage,
+        victory: payload.result.victory,
+      });
+    });
+  });
+  await evolutionPage.waitForTimeout(180);
+  check((await readHeroVisual()).key === 'unbound:1', '筑基未择道时角色只有金环道基外观');
+  check((await evolutionPage.locator('#evolution-badge').isHidden()), '结丹前不应出现法相提醒徽标');
+  check(((await evolutionPage.locator('#evolution-btn').getAttribute('title')) ?? '').includes('结成金丹后解锁'), '结丹前法相入口提示应说明结成金丹后解锁');
+  await evolutionPage.locator('#breakthrough-btn').click();
+  await evolutionPage.waitForSelector('#breakthrough-overlay:not([hidden])', { timeout: 1000 });
+  await evolutionPage.waitForTimeout(120);
+  check((await evolutionPage.locator('#breakthrough-realm').textContent()) === '结丹', '结丹突破演出应显示结丹');
+  check(((await evolutionPage.locator('#breakthrough-reward').textContent()) ?? '').includes('可择定法相道途'), '结丹突破演出应提示可择定法相道途');
+  await evolutionPage.waitForSelector('#evolution-panel:not([hidden])', { timeout: 4500 });
+  await evolutionPage.waitForTimeout(220);
+  const evolutionReady = await evolutionPage.evaluate(() => ({
+    realm: window.__JIANMU.controller.state.realmLevel,
+    path: window.__JIANMU.controller.state.evolutionPath,
+    paths: document.querySelectorAll('.evolution-path').length,
+    enabled: document.querySelectorAll('.evolution-choose:not(:disabled)').length,
+    badge: document.getElementById('evolution-badge').hidden ? '' : document.getElementById('evolution-badge').textContent,
+    current: document.getElementById('evolution-current').textContent,
+  }));
+  check(evolutionReady.realm === 2 && evolutionReady.path === null, '突破到结丹后尚未择道（path=null）');
+  check(evolutionReady.paths === 3 && evolutionReady.enabled === 3 && evolutionReady.badge === '!', '结丹后应自动弹出三条可选道途与法相提醒');
+  check(evolutionReady.current.includes('尚未择定道途') && evolutionReady.current.includes('首次择道免费'), '未择道时法相面板应提示首次免费');
+  check((await readHeroVisual()).key === 'unbound:2', '结丹未择道时角色应显示法器灵环的未择道外观');
+  await evolutionPage.screenshot({ path: join(shots, 'm0-32-evolution-panel.png') });
+  const essenceBeforeFirstChoice = (await gameState(evolutionPage)).state.essence;
+  await evolutionPage.locator('.evolution-choose[data-path="verdant"]').click();
+  await evolutionPage.waitForTimeout(320);
+  const evolutionFirstChoice = await gameState(evolutionPage);
+  check(evolutionFirstChoice.state.evolutionPath === 'verdant', '点击青木道应保存 evolutionPath=verdant');
+  check(evolutionFirstChoice.state.essence === essenceBeforeFirstChoice, '首次择定道途应免费，不扣灵髓');
+  check(((await evolutionPage.locator('#hud-toast').textContent()) ?? '').includes('择定道途·青木道 · 青芽初萌'), '首次择道应提示道途与当前法相名');
+  check(await evolutionPage.locator('#evolution-badge').isHidden(), '择定道途后提醒徽标应消失');
+  check(await evolutionPage.locator('.hud-avatar.evo-verdant.is-evolved').count() === 1 && (await evolutionPage.locator('.hud-avatar').textContent()) === '木', '择定青木道后头像应换成青木法相印「木」与绿色光环');
+  check(((await evolutionPage.locator('.hero-line').textContent()) ?? '').includes('青芽初萌'), '主界面称号行应显示青木道当前法相「青芽初萌」');
+  check((await readHeroVisual()).key === 'verdant:1', '青木初相应切换为 verdant:1 角色外观');
+  const verdantStage1Visual = await readHeroVisual();
+  check(verdantStage1Visual.stage === 1 && verdantStage1Visual.feathers === 0, '青木初相阶段1尚无叶翼（叶翼从法相2阶展开）');
+  await evolutionPage.locator('#evolution-close').click();
+  await evolutionPage.waitForTimeout(150);
+  await evolutionPage.evaluate(() => { document.getElementById('hud-toast').hidden = true; });
+  await evolutionPage.waitForTimeout(80);
+  await evolutionPage.screenshot({ path: join(shots, 'm0-33-hero-verdant-stage1.png') });
+
+  const startTrialAndRead = async () => {
+    await evolutionPage.locator('#trial-btn').click();
+    await evolutionPage.waitForSelector('#trial-panel:not([hidden])', { timeout: 1500 });
+    await evolutionPage.waitForTimeout(280);
+    const payload = await evolutionPage.evaluate(() => window.__evoLogs.at(-1));
+    await evolutionPage.locator('#trial-close').click();
+    await evolutionPage.waitForSelector('#trial-panel', { state: 'hidden', timeout: 1000 });
+    await evolutionPage.waitForTimeout(220);
+    return payload;
+  };
+  const essenceAfterVerdantChoice = (await gameState(evolutionPage)).state.essence;
+  const trialVerdant = await startTrialAndRead();
+  const essenceAfterVerdantTrial = (await gameState(evolutionPage)).state.essence;
+  check(trialVerdant?.evolutionPath === 'verdant' && trialVerdant.evolutionStage === 1 && trialVerdant.title === '青木道 · 青芽初萌', '祟试应携带青木道·青芽初萌法相与1阶标记');
+  check(JSON.stringify(trialVerdant.boons) === '["guard"]', '青木初相每趟祟试应额外携带1张镇岳签');
+  check(trialVerdant.victory === true && essenceAfterVerdantTrial > essenceAfterVerdantChoice, '青木初相祟试应胜利并正常获得首胜灵髓');
+  await evolutionPage.locator('#evolution-btn').click();
+  await evolutionPage.waitForSelector('#evolution-panel:not([hidden])', { timeout: 1000 });
+  await evolutionPage.waitForTimeout(180);
+  const essenceBeforeCrimsonSwitch = (await gameState(evolutionPage)).state.essence;
+  await evolutionPage.locator('.evolution-choose[data-path="crimson"]').click();
+  await evolutionPage.waitForTimeout(300);
+  const essenceAfterCrimsonSwitch = (await gameState(evolutionPage)).state.essence;
+  check(essenceBeforeCrimsonSwitch - essenceAfterCrimsonSwitch === 48, '转修另一条道途应扣除灵髓 48');
+  check((await gameState(evolutionPage)).state.evolutionPath === 'crimson', '转修后应保存 evolutionPath=crimson');
+  await evolutionPage.locator('#evolution-close').click();
+  await evolutionPage.waitForTimeout(140);
+  const trialCrimson = await startTrialAndRead();
+  check(trialCrimson?.evolutionPath === 'crimson' && trialCrimson.title === '赤霄道 · 丹火凝芒', '祟试应切换为赤霄道·丹火凝芒法相');
+  check(JSON.stringify(trialCrimson.boons) === '["edge"]', '赤霄初相每趟祟试应额外携带1张破锋签');
+  await evolutionPage.locator('#evolution-btn').click();
+  await evolutionPage.waitForSelector('#evolution-panel:not([hidden])', { timeout: 1000 });
+  await evolutionPage.waitForTimeout(180);
+  const essenceBeforeLunarSwitch = (await gameState(evolutionPage)).state.essence;
+  await evolutionPage.locator('.evolution-choose[data-path="lunar"]').click();
+  await evolutionPage.waitForTimeout(300);
+  check((await gameState(evolutionPage)).state.evolutionPath === 'lunar' && essenceBeforeLunarSwitch - (await gameState(evolutionPage)).state.essence === 48, '第二次转修到玄月道也应扣灵髓 48 并保存路径');
+  await evolutionPage.locator('#evolution-close').click();
+  await evolutionPage.waitForTimeout(140);
+  const trialLunar = await startTrialAndRead();
+  check(trialLunar?.evolutionPath === 'lunar' && trialLunar.title === '玄月道 · 月华入怀', '祟试应切换为玄月道·月华入怀法相');
+  check(JSON.stringify(trialLunar.boons) === '["wind"]', '玄月初相每趟祟试应额外携带1张流云签');
+  check(trialVerdant.stats.hp > trialCrimson.stats.hp && trialVerdant.stats.defense > trialCrimson.stats.defense && trialVerdant.stats.counter > trialCrimson.stats.counter, '青木道被动应提高生命/防御/反击（相比赤霄）');
+  check(trialCrimson.stats.attack > trialVerdant.stats.attack && trialCrimson.stats.crit > trialVerdant.stats.crit, '赤霄道被动应提高攻击/暴击（相比青木）');
+  check(trialLunar.stats.agility > trialCrimson.stats.agility && trialLunar.stats.combo > trialVerdant.stats.combo && trialLunar.stats.lifesteal > trialVerdant.stats.lifesteal, '玄月道被动应提高敏捷/连击/吸血（相比其他道途）');
+  await evolutionPage.evaluate(() => window.__JIANMU.controller.debugSetCultivation(0, 3));
+  await evolutionPage.waitForTimeout(200);
+  const lunarStage2 = await readHeroVisual();
+  check(lunarStage2.key === 'lunar:2' && lunarStage2.stage === 2 && lunarStage2.feathers === 3, '元婴境玄月法相应扩展到 stage=2 与3片星羽（每侧）');
+  check((await evolutionPage.locator('.hud-avatar.evo-lunar').count()) === 1 && ((await evolutionPage.locator('.hero-line').textContent()) ?? '').includes('星纱踏影'), '元婴境应显示玄月道法相头像与星纱踏影称号行');
+  await evolutionPage.evaluate(() => window.__JIANMU.controller.debugSetCultivation(0, 5));
+  await evolutionPage.waitForTimeout(200);
+  const lunarStage3 = await readHeroVisual();
+  check(lunarStage3.key === 'lunar:3' && lunarStage3.stage === 3 && lunarStage3.feathers === 4, '炼虚境玄月法相应扩展到 stage=3 与4片星羽');
+  await evolutionPage.evaluate(() => window.__JIANMU.controller.debugSetCultivation(0, 8));
+  await evolutionPage.waitForTimeout(300);
+  const lunarStage4 = await readHeroVisual();
+  check(lunarStage4.key === 'lunar:4' && lunarStage4.stage === 4 && lunarStage4.feathers === 5, '大乘/真仙境界玄月法相应达到 stage=4 与5片星羽');
+  check(((await evolutionPage.locator('.hero-line').textContent()) ?? '').includes('归月道果'), '真仙境玄月法相称号行应显示归月道果');
+  await evolutionPage.evaluate(() => { document.getElementById('hud-toast').hidden = true; });
+  await evolutionPage.waitForTimeout(100);
+  await evolutionPage.screenshot({ path: join(shots, 'm0-36-hero-lunar.png') });
+  await evolutionPage.locator('#evolution-btn').click();
+  await evolutionPage.waitForSelector('#evolution-panel:not([hidden])', { timeout: 1000 });
+  await evolutionPage.waitForTimeout(180);
+  await evolutionPage.locator('.evolution-choose[data-path="crimson"]').click();
+  await evolutionPage.waitForTimeout(260);
+  await evolutionPage.locator('#evolution-close').click();
+  await evolutionPage.waitForTimeout(160);
+  await evolutionPage.evaluate(() => { document.getElementById('hud-toast').hidden = true; });
+  await evolutionPage.waitForTimeout(100);
+  const crimsonStage4 = await readHeroVisual();
+  check(crimsonStage4.key === 'crimson:4' && crimsonStage4.feathers === 5, '真仙境转修赤霄道应显示赤霄极境大翼与法相4阶');
+  check(await evolutionPage.locator('.hud-avatar.evo-crimson').count() === 1, '转修赤霄后头像应换成赤霄焰印');
+  await evolutionPage.screenshot({ path: join(shots, 'm0-35-hero-crimson.png') });
+  await evolutionPage.locator('#evolution-btn').click();
+  await evolutionPage.waitForSelector('#evolution-panel:not([hidden])', { timeout: 1000 });
+  await evolutionPage.waitForTimeout(180);
+  await evolutionPage.locator('.evolution-choose[data-path="verdant"]').click();
+  await evolutionPage.waitForTimeout(260);
+  await evolutionPage.locator('#evolution-close').click();
+  await evolutionPage.waitForTimeout(160);
+  await evolutionPage.evaluate(() => { document.getElementById('hud-toast').hidden = true; });
+  await evolutionPage.waitForTimeout(100);
+  const verdantStage4 = await readHeroVisual();
+  check(verdantStage4.key === 'verdant:4' && verdantStage4.feathers === 5, '真仙境转修青木道应显示青木极境金叶大翼与法相4阶');
+  check(await evolutionPage.locator('.hud-avatar.evo-verdant.is-evolved').count() === 1, '转修青木后头像应换成青木叶印');
+  await evolutionPage.screenshot({ path: join(shots, 'm0-34-hero-verdant.png') });
+  const evolutionBeforeReload = await gameState(evolutionPage);
+  await evolutionPage.reload({ waitUntil: 'networkidle', timeout: 30000 });
+  await evolutionPage.waitForFunction(() => Boolean(window.__JIANMU?.game?.isBooted), undefined, { timeout: 30000 });
+  await evolutionPage.waitForTimeout(450);
+  const evolutionAfterReload = await gameState(evolutionPage);
+  const reloadedVisual = await readHeroVisual();
+  check(evolutionAfterReload.state.evolutionPath === 'verdant' && evolutionAfterReload.state.realmLevel === 8, '法相道途与境界应在刷新后保留');
+  check(reloadedVisual.key === 'verdant:4' && reloadedVisual.feathers === 5, '刷新后仍应显示青木极境大翼外观');
+  check(((await evolutionPage.locator('.hero-line').textContent()) ?? '').includes('长生道果'), '刷新后称号行仍显示长生道果');
+  check(await evolutionPage.locator('.hud-avatar.evo-verdant.is-evolved').count() === 1 && (await evolutionPage.locator('#evolution-badge').isHidden()), '刷新后青木头像与无提醒徽标状态应保留');
+  check(evolutionBeforeReload.state.essence === evolutionAfterReload.state.essence, '刷新不应改变法相转修后的灵髓');
+  check(evolutionErrors.length === 0, `境界法相流程不应有页面错误：${evolutionErrors.join(' | ')}`);
+  await evolutionContext.close();
+
   // v2 → v6：旧存档缺 tempers、器纹与属性，读入补默认并写回 v6，不丢进度。
   const migrationContext = await browser.newContext({
     viewport: { width: 1280, height: 720 },
@@ -1993,6 +2211,7 @@ try {
   }));
   check(migrated.state.version === 6 && migrated.state.rootLevel === 5, 'v2 存档应迁移为 v6 并保留根脉阶位');
   check(migrated.state.towerCleared === 0, 'v2 迁移后祟试应从第一层开始');
+  check(migrated.state.evolutionPath === null && migrated.state.endlessBest === 0, 'v2 旧档迁移后法相未择道且无尽最高层默认为 0');
   check(migrated.state.essence === 321 && migrated.state.equipped[2]?.name === '旧录·法袍', 'v2 迁移应保留灵髓与装备');
   check(Array.isArray(migrated.state.tempers) && migrated.state.tempers.length === 12 && migrated.state.tempers.every((level) => level === 0), 'v2 迁移后器阶默认全为 0');
   check(RUNE_IDS.includes(migrated.state.equipped[2]?.rune), 'v2 迁移的遗物应获得合法器纹');
@@ -2353,6 +2572,25 @@ try {
           retryClearsBoons: true,
           reloadPersisted: true,
         },
+        evolutionTest: {
+          choiceRealm: 2,
+          paths: evolutionReady.paths,
+          firstChoiceFree: true,
+          switchCost: 48,
+          trialBoons: {
+            verdant: trialVerdant.boons,
+            crimson: trialCrimson.boons,
+            lunar: trialLunar.boons,
+          },
+          trialStats: {
+            verdant: { hp: trialVerdant.stats.hp, defense: trialVerdant.stats.defense, attack: trialVerdant.stats.attack, crit: trialVerdant.stats.crit, counter: trialVerdant.stats.counter },
+            crimson: { hp: trialCrimson.stats.hp, defense: trialCrimson.stats.defense, attack: trialCrimson.stats.attack, crit: trialCrimson.stats.crit, counter: trialCrimson.stats.counter },
+            lunar: { agility: trialLunar.stats.agility, combo: trialLunar.stats.combo, lifesteal: trialLunar.stats.lifesteal },
+          },
+          stageKeys: [verdantStage1Visual.key, lunarStage2.key, lunarStage3.key, lunarStage4.key, crimsonStage4.key, verdantStage4.key],
+          feathersByStage: [verdantStage1Visual.feathers, lunarStage2.feathers, lunarStage3.feathers, lunarStage4.feathers],
+          reloadPersisted: true,
+        },
         trialEssenceGain: afterTrialReload.state.essence - beforeTrial.state.essence,
         towerClearedAfterReload: afterTrialReload.state.towerCleared,
         rootProbabilityTitle: rootTitle,
@@ -2394,6 +2632,12 @@ try {
           'm0-29-endless-bulwark.png',
           'm0-30-endless-record.png',
           'm0-31-endless-defeat.png',
+          'm0-32-evolution-panel.png',
+          'm0-33-hero-verdant-stage1.png',
+          'm0-34-hero-verdant.png',
+          'm0-35-hero-crimson.png',
+          'm0-36-hero-lunar.png',
+          'm0-37-mobile-evolution.png',
         ],
       },
       null,
